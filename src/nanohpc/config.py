@@ -482,7 +482,7 @@ def check_monitor_config(checker: Checker, raw: Mapping[str, Any]) -> dict[str, 
         cluster["mode"] = "monitor"
     alerts = with_defaults(checker, top.get("alerts"), "alerts", ALERTS_DEFAULTS)
     checker.boolean(alerts["slack"], "alerts.slack")
-    agent = check_agent(checker, top.get("agent"), "monitor")
+    agent = check_agent(checker, top.get("agent"), "monitor", [])
     # Deploys asked from Slack run on the monitor host with this nanoHPC version.
     version = top.get("nanohpc_version")
     if version is not None and not (isinstance(version, str) and VERSION.fullmatch(version)):
@@ -1057,7 +1057,7 @@ def check_config(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "nanohpc_version": top.get("nanohpc_version"),
         "announcements": check_announcements(checker, top.get("announcements"), users),
         "time_zone": check_time_zone(checker, top.get("time_zone")),
-        "agent": check_agent(checker, top.get("agent"), "slurm"),
+        "agent": check_agent(checker, top.get("agent"), "slurm", cluster_admins(top.get("cluster"), users)),
         "faq": check_faq(checker, top.get("faq")),
         "crowdsec": check_crowdsec(checker, top.get("crowdsec")),
     }
@@ -1206,9 +1206,22 @@ def check_crowdsec(checker: Checker, value: Any) -> dict[str, Any]:
     return crowdsec
 
 
-def check_agent(checker: Checker, value: Any, mode: str) -> dict[str, Any]:
+def cluster_admins(cluster: Any, users: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The users entries of cluster.admins, in its order ([] when cluster.admins is missing or not a list;
+    check_cluster reports that)."""
+    admins = cluster.get("admins") if isinstance(cluster, dict) else None
+    if not isinstance(admins, list):
+        return []
+    by_name = {user["name"]: user for user in users if isinstance(user.get("name"), str)}
+    return [by_name[admin] for admin in admins if isinstance(admin, str) and admin in by_name]
+
+
+def check_agent(checker: Checker, value: Any, mode: str, admins: list[dict[str, Any]]) -> dict[str, Any]:
     """Check the optional Slack agent: its channel, the Slack users who approve changes and pushes, the usage
-    limits, its optional personality and people files, and (monitor mode) the repository it pushes to."""
+    limits, its optional personality and people files, and (monitor mode) the repository it pushes to.
+
+    admins: the users entries of cluster.admins (Slurm mode). When agent.approvers is empty or missing, they
+    approve, each with the slack_id from users."""
     agent = with_defaults(checker, value, "agent", AGENT_DEFAULTS)
     enabled = checker.boolean(agent["enabled"], "agent.enabled")
     for key in ("daily_usd", "request_usd"):
@@ -1227,6 +1240,18 @@ def check_agent(checker: Checker, value: Any, mode: str) -> dict[str, Any]:
                 "agent.repository", "must be a Git repository over SSH, like git@github.com:lab/cluster-config.git"
             )
     approvers = agent["approvers"]
+    if enabled and not approvers and admins:
+        missing = [admin["name"] for admin in admins if not admin.get("slack_id")]
+        if missing:
+            checker.fail(
+                "agent.approvers",
+                f"is empty, so the cluster admins approve: give {', '.join(missing)} a slack_id in users, "
+                "or list agent.approvers",
+            )
+        approvers = [
+            {"name": admin["name"], "slack_id": admin["slack_id"]} for admin in admins if admin.get("slack_id")
+        ]
+        agent["approvers"] = approvers
     if not isinstance(approvers, list):
         checker.fail("agent.approvers", "must be a list of Slack users, each with a name and a slack_id")
         approvers = []
@@ -1249,7 +1274,7 @@ def check_agent(checker: Checker, value: Any, mode: str) -> dict[str, Any]:
             checker.fail("agent.channel", "is required when agent.enabled is true")
         else:
             checker.matches(agent["channel"], SLACK_CHANNEL, "agent.channel", "a Slack channel ID such as C0123ABC")
-        if not approvers:
+        if not approvers and not admins:
             checker.fail("agent.approvers", "must list at least one Slack user when agent.enabled is true")
     elif agent["channel"] is not None:
         checker.matches(agent["channel"], SLACK_CHANNEL, "agent.channel", "a Slack channel ID such as C0123ABC")

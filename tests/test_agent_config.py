@@ -73,11 +73,32 @@ class AgentConfigTest(unittest.TestCase):
         raw["agent"]["enabled"] = False
         self.assertEqual(check_config(raw)[1], [])
 
+    def test_approvers_default_to_the_cluster_admins(self) -> None:
+        """With agent.approvers empty or missing, the cluster admins (with their slack_id in users) approve."""
+        raw = yaml.safe_load(EXAMPLE.read_text())
+        admin = raw["cluster"]["admins"][0]
+        for agent in ({"enabled": True, "channel": "C0123ABC"}, {**ON, "approvers": []}, {**ON, "approvers": None}):
+            with self.subTest(agent):
+                raw["agent"] = agent
+                for user in raw["users"]:
+                    user.pop("slack_id", None)
+                _, errors = check_config(raw)
+                self.assertIn(
+                    f"agent.approvers is empty, so the cluster admins approve: give {admin} a slack_id in users, "
+                    "or list agent.approvers",
+                    errors,
+                )
+                next(user for user in raw["users"] if user["name"] == admin)["slack_id"] = "U0ADMIN"
+                config, errors = check_config(raw)
+                self.assertEqual(errors, [])
+                self.assertEqual(config["agent"]["approvers"], [{"name": admin, "slack_id": "U0ADMIN"}])
+        _, errors = errors_with(MONITOR, {**ON, "approvers": []})
+        self.assertIn("agent.approvers must list at least one Slack user when agent.enabled is true", errors)
+
     def test_bad_settings_name_their_field(self) -> None:
         cases = [
             ({"enabled": True, "approvers": APPROVERS}, "agent.channel is required when agent.enabled is true"),
             ({**ON, "channel": "#hpc"}, "agent.channel must be a Slack channel ID such as C0123ABC"),
-            ({**ON, "approvers": []}, "agent.approvers must list at least one Slack user when agent.enabled is true"),
             ({**ON, "approvers": [{"name": "alice"}]}, "agent.approvers[0].slack_id is required"),
             (
                 {**ON, "approvers": [{"name": "alice", "slack_id": "alice"}]},
