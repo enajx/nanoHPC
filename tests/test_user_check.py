@@ -412,6 +412,28 @@ class LastingFindingsTest(unittest.TestCase):
         mine = next(line for line in self.lines() if 'kind="outside-job"' in line and 'user="test-user1"' in line)
         self.assertIn('detail="1 process: python3"', mine)
 
+    def test_nightly_scratch_cleanup_is_not_outside_a_job(self) -> None:
+        """nanohpc-scratch-cleanup.service runs scratch-cleanup as each user with runuser, which leaves it in the
+        unit's cgroup. The same script in another cgroup, such as a login, is still reported."""
+        add = self.machine.process
+        add(
+            "nightly cleanup",
+            2000,
+            "/usr/bin/bash",
+            ["bash", "/usr/local/bin/scratch-cleanup"],
+            "/system.slice/nanohpc-scratch-cleanup.service",
+        )
+        add(
+            "own cleanup",
+            2000,
+            "/usr/bin/bash",
+            ["bash", "/usr/local/bin/scratch-cleanup"],
+            "/user.slice/user-2000.slice/session-5.scope",
+        )
+        run_check(self.machine, self.out, self.state, "2026-10-05T16:00:00+02:00")
+        mine = next(line for line in self.lines() if 'kind="outside-job"' in line and 'user="test-user1"' in line)
+        self.assertIn('detail="2 processes: bash; python3"', mine)
+
     def test_user_service_descendant_is_not_skipped_as_a_transient_manager(self) -> None:
         """A lasting service inside user@UID.service is still outside a Slurm job."""
         self.machine.process(
