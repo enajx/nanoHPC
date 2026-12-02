@@ -1,0 +1,20 @@
+# Services the weekly restart never touches, so that no job, SSH session, network link or /home export is stopped.
+# Shell patterns on the unit name.
+service_restarts_skip:
+  - docker.service
+  - containerd.service
+  - "nfs-*"
+  - "rpc-*"
+  - "rpcbind*"
+  - systemd-networkd.service
+  - NetworkManager.service
+  - networking.service
+  - wpa_supplicant.service
+  - networkd-dispatcher.service
+  - dbus.service
+  - systemd-logind.service
+  - "user@*"
+  - "getty@*"
+  - "serial-getty@*"
+  # The GPU daemon: NVIDIA packages are never updated automatically, and it is the one service touching GPUs in use.
+  - "nvidia-*"

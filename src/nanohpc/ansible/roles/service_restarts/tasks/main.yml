@@ -1,0 +1,67 @@
+# Weekly service restarts: every Sunday at 03:00 each machine restarts the services needrestart names as running an
+# old program, so installed security updates take effect without anyone restarting by hand. Never a reboot: kernel
+# and libc fixes still need a restart by hand (nanohpc restart). The result goes to node_exporter, for the front
+# node's Sunday report. Run by hand on one machine: systemctl start nanohpc-service-restarts; what it did:
+# journalctl -u nanohpc-service-restarts.
+- name: Install needrestart, which finds the services still running an old program
+  ansible.builtin.apt:
+    name: needrestart
+    state: present
+  # Its apt hook runs in this same install, before the list-only setting below exists: it must restart nothing.
+  environment:
+    NEEDRESTART_SUSPEND: "1"
+
+- name: Let needrestart only list after apt installs updates
+  ansible.builtin.copy:
+    dest: /etc/needrestart/conf.d/50-nanohpc.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by nanoHPC (roles/service_restarts). After apt installs updates, needrestart only lists the
+      # services to restart; nanohpc-service-restarts.timer restarts them on Sunday at 03:00.
+      $nrconf{restart} = 'l';
+
+- name: Install the weekly restart command
+  ansible.builtin.copy:
+    src: "{{ nanohpc.package_files }}/nanohpc-service-restarts"
+    dest: /usr/local/sbin/nanohpc-service-restarts
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the weekly restart service and its Sunday timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/nanohpc-service-restarts.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {% if item == 'service' %}
+      [Unit]
+      Description=Restart services still running an old program, no reboot (nanoHPC)
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/nanohpc-service-restarts --textfile /var/lib/nanohpc/metrics-textfile --needrestart /usr/sbin/needrestart --systemctl /usr/bin/systemctl --sshd /usr/sbin/sshd --scontrol /usr/bin/scontrol --sacctmgr /usr/bin/sacctmgr --sacctmgr-timeout 120 --sacctmgr-pause 5{% for pattern in service_restarts_skip %} --skip {{ pattern | quote }}{% endfor %}
+      TimeoutStartSec=30min
+      {% else %}
+      [Unit]
+      Description=Restart services still running an old program every Sunday at 03:00 (nanoHPC)
+
+      [Timer]
+      OnCalendar=Sun *-*-* 03:00:00
+
+      [Install]
+      WantedBy=timers.target
+      {% endif %}
+  loop: [service, timer]
+  register: service_restarts_units
+
+- name: Run the Sunday timer
+  ansible.builtin.systemd_service:
+    name: nanohpc-service-restarts.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ service_restarts_units.changed }}"
+  when: not (ansible_check_mode and service_restarts_units is changed)  # dry run: the timer is not installed yet
