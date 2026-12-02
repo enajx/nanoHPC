@@ -114,6 +114,8 @@ function mapMachines(nodes: Machine[], jobs: OverviewJob[], pending: number, mea
       gpuModel: node.specs?.gpus[0]?.model ?? null, totalGpus: total,
       fpgaUsagePercent: node.fpga_usage_percent ?? null,
       allocatedGpus: allocated,
+      // A machine that runs only CPU jobs shows the CPUs Slurm has given to jobs, and no GPUs.
+      cpus: node.cpu_only ? { total: node.total_cpus ?? 0, allocated: stale || node.cpu_usage === 'Unknown' || node.allocated_cpus == null ? null : node.allocated_cpus } : null,
       runningJobs: running.length, pendingJobs: node.role === 'Front node' ? pending : 0,
       nfsRequests: measured?.nfs.get(node.name) ?? null, nfsWrites: measured?.nfs.has(node.name) ? measured.writes.get(node.name) ?? 0 : null,
       gpus: Array.from({ length: total }, (_, i) => ({ user: allocated !== null && i < allocated ? users[i] ?? '' : null, busy: busy?.[i] ?? null })),
@@ -128,7 +130,7 @@ function describe(machines: MapMachine[], layout: LayoutName): string {
     ? `${m.name}: ${m.front ? 'monitor host' : 'machine'}, health ${m.health}, GPU activity ${m.gpus.length ? m.gpus.map((gpu, i) => `GPU ${i} ${gpu.busy === null ? 'unknown' : `${Math.round(gpu.busy)}%`}`).join(', ') : 'not applicable'}`
     : m.front
     ? `${m.name}: front node, ${m.pendingJobs} pending job${m.pendingJobs === 1 ? '' : 's'}`
-    : `${m.name}: ${m.fpgaUsagePercent !== null ? `FPGA usage ${m.fpgaUsagePercent}%` : m.allocatedGpus === null ? 'GPU use unknown' : `${m.allocatedGpus} of ${m.totalGpus} GPUs allocated`}, ${m.runningJobs} running job${m.runningJobs === 1 ? '' : 's'}, ${
+    : `${m.name}: ${m.fpgaUsagePercent !== null ? `FPGA usage ${m.fpgaUsagePercent}%` : m.cpus ? (m.cpus.allocated === null ? 'CPU use unknown' : `${m.cpus.allocated} of ${m.cpus.total} CPUs allocated`) : m.allocatedGpus === null ? 'GPU use unknown' : `${m.allocatedGpus} of ${m.totalGpus} GPUs allocated`}, ${m.runningJobs} running job${m.runningJobs === 1 ? '' : 's'}, ${
       m.nfsRequests === null ? 'shared home traffic unknown' : `shared home ${Math.round(m.nfsRequests)} requests per second (${Math.round(m.nfsWrites ?? 0)} writes)`}${
       !m.gpus.length ? '' : m.gpus.some(gpu => gpu.busy === null) ? ', GPU busy unknown' : `, GPUs busy ${m.gpus.map(gpu => `${Math.round(gpu.busy!)}%`).join(', ')}`}`).join('; ')}`
 }

@@ -20,7 +20,9 @@ export type MachineSpecs = {
   speeds?: { home_large_read?: number | null; home_large_write?: number | null; home_small_read?: number | null; home_small_write?: number | null; internet_download?: number | null } | null
   speeds_measured_at?: number | null
 }
-export type Machine = { name: string; role: string; building?: string | null; partitions?: string[]; health?: string; health_details?: string[]; gpu_usage?: string; fpga_usage_percent?: number; total_gpus?: number; available_gpus?: number | null; gpu_limit?: { gpus: number; fitted: number; reason: string }; specs?: MachineSpecs }
+export type Machine = { name: string; role: string; building?: string | null; partitions?: string[]; health?: string; health_details?: string[]; gpu_usage?: string; fpga_usage_percent?: number; total_gpus?: number; available_gpus?: number | null; gpu_limit?: { gpus: number; fitted: number; reason: string }; specs?: MachineSpecs
+  /** A machine without Slurm GPUs, which runs only CPU jobs: no GPU is listed; its state is from the CPUs Slurm has given to jobs. */
+  cpu_only?: boolean; total_cpus?: number; allocated_cpus?: number; cpu_usage?: string }
 
 /** Show both measured speeds on a real cluster. The demo keeps its fictional Link Speed. */
 export function SpeedBoxes({ node, stale, demo, named }: { node: Machine; stale: boolean; demo: boolean; named: boolean }) {
@@ -98,8 +100,10 @@ export function MachineCards({ nodes, stale, roles, demo }: { nodes: Machine[]; 
   return <section className="machine-specs"><h2>Machines</h2><div className="spec-card-grid">{nodes.filter(node => (roles ?? ['Compute']).includes(node.role)).map(node => {
     const s = stale ? undefined : node.specs
     const completeGpus = s?.gpu_count != null && s.gpus.length === s.gpu_count
-    const models = gpuModels(s)
-    const memory = s?.gpu_count === 0 ? 'Not applicable' : completeGpus ? gpuGroups(s.gpus, gpu => wholeGib(gpu.memory_bytes)) : 'Unknown'
+    // A machine that runs only CPU jobs shows no GPU.
+    const noGpus = node.cpu_only === true
+    const models = noGpus ? 'Not applicable' : gpuModels(s)
+    const memory = noGpus || s?.gpu_count === 0 ? 'Not applicable' : completeGpus ? gpuGroups(s.gpus, gpu => wholeGib(gpu.memory_bytes)) : 'Unknown'
     const installedCuda = s?.cuda_toolkits == null ? 'Unknown' : s.cuda_toolkits.join(', ') || 'Not installed'
     return <section key={node.name} id={`machine-${node.name}`} className="panel machine-spec" aria-label={`${node.name} specs`}>
       <div className="panel-heading"><h2>{node.name}</h2><div className="machine-flags"><span className="pill state-neutral role-tag">{node.role}</span><MachineLabel node={node} topic="health" stale={stale} demo={demo ?? false} className={`state-${(stale ? 'Unknown' : node.health ?? 'Unknown').toLowerCase()}`} label={healthText(stale ? 'Unknown' : node.health ?? 'Unknown')}>{healthText(stale ? 'Unknown' : node.health ?? 'Unknown')}</MachineLabel>{!demo && <SpeedBoxes node={node} stale={stale} demo={false} named={true}/>} {s?.pending_updates != null && s.pending_updates > 0 && <MachineLabel node={node} topic="updates" stale={stale} demo={demo ?? false} className="state-warning update-badge" label="Needs update">Needs update</MachineLabel>}</div></div>
@@ -118,7 +122,7 @@ export function MachineCards({ nodes, stale, roles, demo }: { nodes: Machine[]; 
         </dl></section>
         <section><h3>Software</h3><dl>
           <Detail label="OS / kernel" value={`${s?.os?.split(' ')[0] ?? 'Unknown'} · ${s?.kernel ?? 'Unknown'}`}/>
-          <Detail label="NVIDIA / CUDA" value={`${s?.driver ?? 'Unknown'} · ${installedCuda}`}/>
+          <Detail label="NVIDIA / CUDA" value={noGpus ? 'Not applicable' : `${s?.driver ?? 'Unknown'} · ${installedCuda}`}/>
         </dl></section>
       </div>
     </section>

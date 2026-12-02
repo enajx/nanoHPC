@@ -51,7 +51,7 @@ const snapshot = {
     node('H100', 'Compute', 32, 256, 4, 1, 'NVIDIA H100', 'AMD EPYC', null),
     node('H200', 'Compute', 32, 256, 4, 1, 'NVIDIA H200', 'AMD EPYC', null),
     node('B200', 'Compute', 64, 512, 4, 0, 'NVIDIA B200', 'AMD EPYC', null),
-    node('Threadripper', 'Compute', 32, 128, 0, 0, '', 'AMD Threadripper', null),
+    { ...node('Threadripper', 'Compute', 32, 128, 0, 0, '', 'AMD Threadripper', null), cpu_only: true, total_cpus: 64, allocated_cpus: 24, cpu_usage: 'Active' },
     node('DGX', 'Compute', 20, 128, 2, 0, 'NVIDIA DGX', 'NVIDIA CPU', 128)],
   ranking: [
     { user: 'Alice', gpu_hours: 120.25, decayed_gpu_hours: 40.5, fairshare: 0.25 },

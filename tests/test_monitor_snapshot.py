@@ -34,7 +34,7 @@ if name=='sacct' and os.environ.get('SLURM_TIME_FORMAT')!='%s': sys.exit(4)
 if name=='scontrol' and 'nodes' in args:
  allocated=os.environ.get('TEST_ALLOCATED_GPUS','2')
  print('NodeName=gpu1 State=' + os.environ.get('TEST_NODE_STATE','MIXED') + ' Reason=' + os.environ.get('TEST_DRAIN_REASON','None') + ' Partitions=interactive,main,cpu-on-gpu CfgTRES=cpu=32,gres/gpu=4,gres/gpu:a6000=4 AllocTRES=cpu=8,gres/gpu=' + allocated + ',gres/gpu:a6000=' + allocated)
- print('NodeName=cpu1 State=IDLE Partitions=main CfgTRES=cpu=16,mem=64G AllocTRES=')
+ print('NodeName=cpu1 State=MIXED Partitions=main CfgTRES=cpu=16,mem=64G AllocTRES=cpu=4')
 elif name=='scontrol' and 'partition' in args:
  state='DOWN' if os.environ.get('TEST_PARTITIONS_DOWN') else 'UP'
  print('PartitionName=interactive State=' + state + ' Default=NO Nodes=gpu1 MaxTime=08:00:00 DefMemPerCPU=8192 JobDefaults=DefCpuPerGPU=4 TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1')
@@ -90,6 +90,11 @@ def prometheus_samples(end: int) -> list[dict[str, Any]]:
         return {"metric": {"__name__": name, "machine": machine, **labels}, "value": [end, str(value)]}
 
     readings = [sample("gpu1", "cluster_gpu_collection_timestamp_seconds", end, {})]
+    # cpu1 has a GPU that Slurm does not hand out.
+    readings += [
+        sample("cpu1", "cluster_machine_specs_timestamp_seconds", end, {}),
+        sample("cpu1", "cluster_machine_gpu_count", 1, {}),
+    ]
     for machine, values in MACHINES.items():
         readings.append(sample(machine, "up", 1, {}))
         for unit in values["units"]:
@@ -280,7 +285,7 @@ class SnapshotTests(unittest.TestCase):
                 "| gpu1 | Unknown | Unknown | 2/4 | 4 GPUs | Unknown | Unknown | Unknown | Unknown |", machine_text
             )
             self.assertIn(
-                "| cpu1 | Unknown | Not applicable | 0/0 | 0 | Not applicable | Unknown | Unknown | Unknown |",
+                "| cpu1 | Unknown | Not applicable | — | Not applicable | Not applicable | Unknown | Unknown | Unknown |",
                 machine_text,
             )
             self.assertNotIn("| store |", machine_text)
@@ -524,6 +529,16 @@ class SnapshotTests(unittest.TestCase):
                 },
             )
             self.assertIn("| gpu1 | Healthy | Idle | 2/4 |", (root / "machines.md").read_text())
+            # A machine without Slurm GPUs runs only CPU jobs: its state is from its CPUs in use, and the GPU it
+            # has (not handed out by Slurm) is not listed or counted.
+            cpu1 = nodes["cpu1"]
+            self.assertEqual(
+                (cpu1["cpu_only"], cpu1["total_cpus"], cpu1["allocated_cpus"], cpu1["cpu_usage"]),
+                (True, 16, 4, "Active"),
+            )
+            self.assertEqual((cpu1["specs"]["gpu_count"], cpu1["specs"]["gpus"], cpu1["total_gpus"]), (0, [], 0))
+            self.assertEqual(data["total_gpus"], 4)
+            self.assertNotIn("cpu_only", nodes["gpu1"])
             for age in (11 * 60, None):
                 QUOTAS["age_seconds"] = age
                 skipped = subprocess.run(args, env=env, capture_output=True, text=True, check=False)

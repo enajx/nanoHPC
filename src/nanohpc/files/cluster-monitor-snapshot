@@ -154,6 +154,17 @@ def slurm_available_gpus(node: dict[str, str]) -> int:
     return total - allocated if schedulable else 0
 
 
+def tres_count(tres: str, name: str) -> int:
+    """Return one whole-number resource of a Slurm TRES string such as cpu=8,mem=64G (0 when absent)."""
+    resources = dict(part.split("=", 1) for part in tres.split(",") if "=" in part)
+    return int(resources.get(name, "0"))
+
+
+def cpu_usage(total: int, allocated: int) -> str:
+    """Return a CPU-only machine's state from the CPUs Slurm has given to jobs: Idle (none), Active (some), Full (all)."""
+    return "Idle" if allocated == 0 else "Full" if allocated >= total else "Active"
+
+
 def atomic_write(path: Path, content: str) -> None:
     """Replace a complete public file only after all collection has succeeded."""
     temporary = path.with_name("." + path.name + ".tmp")
@@ -234,9 +245,12 @@ def machines_markdown(snapshot: dict, cluster_name: str) -> str:
             continue
         specs = node.get("specs") or {}
         total = node.get("total_gpus")
-        gpu_models, gpu_memory = grouped_gpus(specs, total)
         available = node.get("available_gpus")
-        availability = f"{available}/{total}" if available is not None and total is not None else "Unknown"
+        if node.get("cpu_only"):
+            gpu_models, gpu_memory, availability = "Not applicable", "Not applicable", "—"
+        else:
+            gpu_models, gpu_memory = grouped_gpus(specs, total)
+            availability = f"{available}/{total}" if available is not None and total is not None else "Unknown"
         cores = specs.get("cpu_cores")
         cores_text = str(int(cores)) if isinstance(cores, (int, float)) and float(cores).is_integer() else "Unknown"
         scratch = next((disk for disk in specs.get("disks", []) if disk.get("mount") == "/scratch"), None)
@@ -754,6 +768,18 @@ def collect(
         compute = status(node["NodeName"], node["State"], total)
         compute["total_gpus"] = total
         compute["available_gpus"] = slurm_available_gpus(node)
+        if total == 0:
+            # A machine without Slurm GPUs runs only CPU jobs: a GPU it has but Slurm does not hand out is not
+            # listed, and its state is from the CPUs Slurm has given to jobs.
+            compute["specs"] = {**compute["specs"], "gpu_count": 0, "gpus": []}
+            compute["cpu_only"] = True
+            compute["total_cpus"] = tres_count(node.get("CfgTRES", ""), "cpu")
+            compute["allocated_cpus"] = tres_count(node.get("AllocTRES", ""), "cpu")
+            compute["cpu_usage"] = (
+                "Unknown"
+                if compute["health"] in ("Offline", "Unknown")
+                else cpu_usage(compute["total_cpus"], compute["allocated_cpus"])
+            )
         compute["partitions"] = [
             part for part in node.get("Partitions", "").split(",") if part and part not in INTERNAL_PARTITIONS
         ]
