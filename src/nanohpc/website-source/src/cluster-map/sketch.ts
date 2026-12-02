@@ -24,6 +24,8 @@ export type MapMachine = {
   /** Measured shared-home requests per second, and the writes among them; null when not measured. */
   nfsRequests: number | null
   nfsWrites: number | null
+  /** A machine that runs only CPU jobs: its CPUs and those Slurm has given to jobs (null when unknown); null otherwise. */
+  cpus?: { total: number; allocated: number | null } | null
   /** One entry per GPU: the user of the job it is allocated to ('' when unknown), or null when free, and busy %. */
   gpus: { user: string | null; busy: number | null }[]
 }
@@ -67,10 +69,11 @@ const MONO = 'ui-monospace,SFMono-Regular,Consolas,monospace'
 const TW = 100
 const TH = TW * Math.tan(Math.PI / 6)
 // A drawn server: half its footprint in tiles, the height of one layer in world units, and its face colors.
-// Compute machines have one layer per GPU; the front node has FRONT_LAYERS.
+// Compute machines have one layer per GPU; the front node has FRONT_LAYERS, a machine that runs only CPU jobs CPU_LAYERS.
 const SERVER_HALF = 0.42
 const LAYER_HEIGHT = 20
 const FRONT_LAYERS = 3
+const CPU_LAYERS = 4
 const SIDE_LEFT = '#9aaecb'
 const SIDE_RIGHT = '#6885a9'
 const NODE_GAP = 2
@@ -419,9 +422,11 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
       pulses.push({ node, kind: p.kind, t: 0 })
     }
     packets = packets.filter(p => !p.done)
-    // The bar shows allocation in Slurm mode and measured activity in monitor mode.
+    // The bar shows allocation in Slurm mode (CPUs for a machine that runs only CPU jobs) and measured activity in
+    // monitor mode.
     for (const n of nodes) {
-      const target = n.fpgaUsagePercent !== null ? n.fpgaUsagePercent / 100 : n.front || !n.totalGpus ? 0 : n.mode === 'monitor'
+      const target = n.fpgaUsagePercent !== null ? n.fpgaUsagePercent / 100 : n.cpus ? (n.cpus.allocated === null || !n.cpus.total ? 0 : n.cpus.allocated / n.cpus.total)
+        : n.front || !n.totalGpus ? 0 : n.mode === 'monitor'
         ? n.gpus.reduce((sum, gpu) => sum + (gpu.busy ?? 0), 0) / n.totalGpus / 100
         : (n.allocatedGpus ?? 0) / n.totalGpus
       n.load += (target - n.load) * Math.min(1, dt * 2)
@@ -450,7 +455,7 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
   // A server standing on its tile: ground corners (north, east, south, west), its layers, and its screen box.
   function serverAt(n: Node, x: number, y: number) {
     const a = SERVER_HALF * n.scale
-    const layers = n.front ? FRONT_LAYERS : Math.max(1, n.gpus.length)
+    const layers = n.front ? FRONT_LAYERS : n.cpus ? CPU_LAYERS : Math.max(1, n.gpus.length)
     const lh = LAYER_HEIGHT * n.scale
     const height = layers * lh
     const N = iso(x - a, y - a), E = iso(x + a, y - a), S = iso(x + a, y + a), W = iso(x - a, y + a)
@@ -657,7 +662,12 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
     ? n.front ? 'Monitor' : `${n.totalGpus} GPUs`
     : n.front
     ? `${n.pendingJobs} pending`
-    : n.fpgaUsagePercent !== null ? `FPGA ${Math.round(n.fpgaUsagePercent)}%` : n.totalGpus ? n.allocatedGpus === null ? '' : `${n.allocatedGpus}/${n.totalGpus} GPUs` : 'CPU'
+    : n.fpgaUsagePercent !== null ? `FPGA ${Math.round(n.fpgaUsagePercent)}%`
+    : n.cpus ? n.cpus.allocated === null ? '' : `${n.cpus.allocated}/${n.cpus.total} CPUs`
+    : n.totalGpus ? n.allocatedGpus === null ? '' : `${n.allocatedGpus}/${n.totalGpus} GPUs` : 'CPU'
+
+  /** True when the label shows a bar: GPU or CPU allocation, or FPGA usage. */
+  const hasBar = (n: Node) => n.totalGpus > 0 || n.fpgaUsagePercent !== null || Boolean(n.cpus)
 
   /** Return a machine's name box in map coordinates, before its hard shadow. */
   function labelBox(n: Node, tx: number, ty: number) {
@@ -670,7 +680,7 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
     sketch.textStyle(sketch.BOLD)
     sketch.textSize(12)
     const w = sketch.textWidth(n.name) + subW + 34
-    const h = n.totalGpus > 0 || n.fpgaUsagePercent !== null ? 42 : 30
+    const h = hasBar(n) ? 42 : 30
     return { x: b.cx - w / 2, y: b.y - h - 14, w, h }
   }
 
@@ -680,7 +690,6 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
     const alpha = faded(n) || (hovered !== null && hovered !== n) ? 120 : 255
     const sub = subtitle(n)
     const { x, y, w, h } = labelBox(n, n.x!, n.y!)
-    const hasBar = n.totalGpus > 0 || n.fpgaUsagePercent !== null
     p.stroke(23, 35, 34, alpha)
     p.strokeWeight(1.5)
     p.line(b.cx, y + h, b.cx, b.topCy)
@@ -689,14 +698,14 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
     p.fill(23, 35, 34, alpha)
     p.textAlign(p.LEFT, p.TOP)
     p.text(n.name, x + 11, y + 8)
-    if (hasBar) {
-      // GPU activity in monitor mode; GPU allocation or FPGA usage in Slurm mode.
+    if (hasBar(n)) {
+      // GPU activity in monitor mode; GPU or CPU allocation, or FPGA usage, in Slurm mode.
       const bw = w - 22
       p.fill(255, alpha)
       p.stroke(23, 35, 34, alpha)
       p.strokeWeight(1.5)
       p.rect(x + 11, y + 27, bw, 7)
-      const unknownGpus = n.mode !== 'monitor' && n.fpgaUsagePercent === null && n.allocatedGpus === null
+      const unknownGpus = n.mode !== 'monitor' && n.fpgaUsagePercent === null && (n.cpus ? n.cpus.allocated === null : n.allocatedGpus === null)
       const bar = p.color(unknownGpus ? healthColors.yellow : accent)
       bar.setAlpha(alpha)
       p.fill(bar)
@@ -735,7 +744,8 @@ export function createClusterMap(container: HTMLElement, layout: LayoutName, max
         ...n.gpus.map((gpu, i) => `GPU ${i}: utilization ${gpu.busy === null ? 'unknown' : `${Math.round(gpu.busy)}%`}`)]
       : n.front
       ? ['Front node', `Health: ${n.health}`, `Serves the shared home to ${n.out} machine${n.out === 1 ? '' : 's'}`, `Pending jobs: ${n.pendingJobs}`]
-      : ['Compute', `Health: ${n.health}`, n.fpgaUsagePercent !== null ? `FPGA usage: ${Math.round(n.fpgaUsagePercent)}%` : n.gpuModel ? `${n.totalGpus} × ${n.gpuModel}` : n.totalGpus ? `${n.totalGpus} GPUs` : 'CPU only',
+      : ['Compute', `Health: ${n.health}`, n.fpgaUsagePercent !== null ? `FPGA usage: ${Math.round(n.fpgaUsagePercent)}%` : n.cpus ? `CPU only, ${n.cpus.total} CPUs` : n.gpuModel ? `${n.totalGpus} × ${n.gpuModel}` : n.totalGpus ? `${n.totalGpus} GPUs` : 'CPU only',
+        ...(n.cpus ? [n.cpus.allocated === null ? 'CPUs allocated: Unknown' : `CPUs allocated: ${n.cpus.allocated} of ${n.cpus.total}`] : []),
         ...(n.totalGpus ? [n.allocatedGpus === null ? 'GPUs allocated: Unknown' : `GPUs allocated: ${n.allocatedGpus} of ${n.totalGpus}`] : []), `Running jobs: ${n.runningJobs}`,
         n.nfsRequests === null ? 'Shared home: not measured' : `Shared home: ${Math.round(n.nfsRequests)} requests/s (${Math.round(n.nfsWrites ?? 0)} writes)`,
         ...n.gpus.map((gpu, i) => `GPU ${i}: ${n.allocatedGpus === null ? 'unknown' : gpu.user === null ? 'free' : gpu.user || 'allocated'}, busy ${gpu.busy === null ? 'unknown' : `${Math.round(gpu.busy)}%`}`)]

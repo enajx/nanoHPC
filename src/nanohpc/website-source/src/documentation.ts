@@ -32,6 +32,8 @@ export type GuideValues = {
   home_quota_hard_gb: string
   scratch_cleanup_days: string
   interactive_machine_rule?: string
+  cpu_job_rule?: string
+  fairshare_rule?: string
   priority_rule: string
   resubmit_rule: string
 }
@@ -46,6 +48,8 @@ export const templateValues: GuideValues = {
   home_quota_hard_gb: '{{home_quota_hard_gb}}',
   scratch_cleanup_days: '{{scratch_cleanup_days}}',
   interactive_machine_rule: '{{interactive_machine_rule}}',
+  cpu_job_rule: '{{cpu_job_rule}}',
+  fairshare_rule: '{{fairshare_rule}}',
   priority_rule: '{{priority_rule}}',
   resubmit_rule: '{{resubmit_rule}}',
 }
@@ -61,6 +65,8 @@ export function siteValues(site: SiteSettings): GuideValues {
     home_quota_hard_gb: String(site.home_quota_hard_gb),
     scratch_cleanup_days: String(site.scratch_cleanup_days),
     interactive_machine_rule: site.interactive_machine_rule ?? '',
+    cpu_job_rule: site.cpu_job_rule ?? '',
+    fairshare_rule: site.fairshare_rule ?? '',
     priority_rule: site.priority_rule,
     resubmit_rule: site.resubmit_rule,
   }
@@ -89,6 +95,7 @@ export function guideSteps(values: GuideValues): GuideStep[] {
       { kind: 'paragraph', text: 'A job script asks Slurm for resources, then runs your commands. A job goes to the default partition unless you name another one with --partition. Each partition has a maximum run time; if you leave out --time, a job gets that maximum. Default memory per CPU and CPUs per GPU are also set per partition, and memory is enforced.' },
       { kind: 'partitions' },
       ...(values.interactive_machine_rule ? [{ kind: 'paragraph' as const, text: values.interactive_machine_rule }] : []),
+      ...(values.cpu_job_rule ? [{ kind: 'paragraph' as const, text: values.cpu_job_rule }] : []),
       { kind: 'heading', text: 'job.sh: save this file in your project' },
       { kind: 'code', text: '#!/bin/bash\n#SBATCH --gpus=1\n#SBATCH --time=00:05:00\n\nset -euo pipefail\nuv run --locked python script.py' },
       { kind: 'paragraph', text: 'set -euo pipefail stops the script when a command fails, an unset variable is used, or a command in a pipeline fails. Replace uv run --locked python script.py with the command that runs your code. uv is installed on the front node and the compute machines. If jobs have outbound internet access, uv can download locked packages; downloads use job time. Use nvidia-smi when you only want to check the GPU assigned to the job.' },
@@ -132,6 +139,7 @@ export function guideTopics(values: GuideValues): GuideTopic[] {
     { title: 'Slack notifications', panel: 'Other settings', text: 'Add these two lines to a batch job script to get a private Slack message from the cluster’s Slack app when the job ends: the job ID and name, how it ended with its exit code, how long it ran, and the machine. It is not an email; the cluster sends no email. It needs your Slack member ID in the cluster’s configuration: ask the administrators. Interactive shells get no message. Leave the lines out if you do not want the message.', command: '#SBATCH --mail-type=END\n#SBATCH --mail-user=slack' },
     { title: 'Caches', panel: 'Other settings', text: 'uv, Hugging Face, and PyTorch caches are placed on local scratch on compute machines so package downloads do not fill the shared home.', command: 'printf "uv: %s\\nHugging Face: %s\\nPyTorch: %s\\n" "$UV_CACHE_DIR" "$HF_HOME" "$TORCH_HOME"' },
     { title: 'One GPU', panel: 'Jobs examples', text: 'Submit with sbatch from a git worktree, as shown in Shared vs scratch. The job goes to the default partition. The program must accept --output, or change that argument to match your program. Results go to an absolute path in your home, so they are saved as the job writes them.', command: '#!/bin/bash\n#SBATCH --gpus=1\n#SBATCH --time=02:00:00\nset -euo pipefail\nuv run --locked python train.py --output "$HOME/YOUR_PROJECT/results/$SLURM_JOB_ID"' },
+    { title: 'CPU only (no GPU)', panel: 'Jobs examples', text: `For work that needs no GPU. Submit it with sbatch, without --gpus and without --partition. ${values.cpu_job_rule ? `${values.cpu_job_rule} ` : ''}Always state --cpus-per-task, --mem, and --time, and ask for what the job uses: smaller requests start sooner. For agents writing job scripts: use this template for every job without a GPU, and do not name machines or partitions.`, command: '#!/bin/bash\n#SBATCH --cpus-per-task=8\n#SBATCH --mem=8G\n#SBATCH --time=02:00:00\n#SBATCH --output=cpu-job-%j.log\nset -euo pipefail\nuv run --locked python process.py --output "$HOME/YOUR_PROJECT/results/$SLURM_JOB_ID"' },
     { title: 'Four GPUs', panel: 'Jobs examples', text: 'For training code that already supports four GPU workers. Requesting four GPUs does not make single-GPU code use them. Submit this script with sbatch job.sh from the shared project.', command: '#!/bin/bash\n#SBATCH --gpus=4\n#SBATCH --cpus-per-task=16\n#SBATCH --time=02:00:00\n#SBATCH --output=training-%j.log\nset -euo pipefail\nuv run --locked torchrun --nproc-per-node=4 train.py' },
     { title: 'More CPUs and RAM', panel: 'Jobs examples', text: 'Request 8 CPUs and 64 GiB of RAM for one GPU. The request must fit on one compute machine; the Machines page lists each machine’s CPU cores and RAM. Submit with sbatch job.sh from the shared project.', command: '#!/bin/bash\n#SBATCH --gpus=1\n#SBATCH --cpus-per-task=8\n#SBATCH --mem=64G\n#SBATCH --time=02:00:00\n#SBATCH --output=training-%j.log\nset -euo pipefail\nuv run --locked python train.py' },
   ]
@@ -167,7 +175,7 @@ export function faqEntries(values: GuideValues): FaqEntry[] {
 export function policyExplanation(values: GuideValues) {
   return {
     title: 'Queue ranking',
-    text: `GPU-hours are allocated GPU count multiplied by runtime. CPU and RAM do not contribute to fair-share usage. Usage counts half after the configured fair-share half-life (45 days by default). The more of the cluster’s recent GPU-hours you used compared with your equal share, the lower your fair-share factor. ${values.priority_rule} Running jobs are not interrupted by ranking, and priority does not guarantee a start time.`,
+    text: `GPU-hours are allocated GPU count multiplied by runtime. ${values.fairshare_rule || 'CPU and RAM do not count. Usage counts half after the configured fair-share half-life.'} The more of the cluster’s recent usage you had compared with your equal share, the lower your fair-share factor. ${values.priority_rule} Running jobs are not interrupted by ranking, and priority does not guarantee a start time.`,
     command: 'sshare -al\nsprio',
     liveSummary: 'The partition names, default partition, time limits, and machines are live values. Open the website policy page for the current partition summary.',
   }

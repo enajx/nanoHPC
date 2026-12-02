@@ -928,7 +928,7 @@ class SimReleaseTest(SimUsersBase):
             self.assertNotIn(fingerprint, after_keys.stdout)
         self.assertIn(version, self.ssh("front", "cat /etc/os-release").stdout)
         nodes = sorted(line for line in self.on_front("sinfo -h -N -o '%N %P %T'").split("\n") if line)
-        self.assertEqual(nodes, ["cpu1 main* idle", "gpu4 interactive idle", "gpu4 main* idle"])
+        self.assertEqual(nodes, ["cpu1 cpu idle", "cpu1 main* idle", "gpu4 interactive idle", "gpu4 main* idle"])
         submit = "cd /tmp && sudo -u alice sbatch --parsable --wait -o /dev/null"
         for options, node in (("--gpus=1", "gpu4"), ("-w cpu1", "cpu1")):
             job = self.on_front(f"{submit} -p main {options} --wrap hostname").strip()
@@ -1489,7 +1489,14 @@ class SimDeployTest(SimUsersBase):
 
         with self.subTest("Slurm nodes and partitions"):
             nodes = sorted(line for line in self.on_front("sinfo -h -N -o '%N %P %T'").split("\n") if line)
-            expected = ["cpu1 main* idle", "gpu2 main* idle", "gpu4 interactive idle", "gpu4 main* idle"]
+            expected = [
+                "cpu1 cpu idle",
+                "cpu1 main* idle",
+                "gpu2 cpu-on-gpu idle",
+                "gpu2 main* idle",
+                "gpu4 interactive idle",
+                "gpu4 main* idle",
+            ]
             self.assertEqual(nodes, sorted([*expected, "gpu4i interactive idle"]))
             self.assertIn("Gres=gpu:a6000:4", self.on_front("scontrol show node gpu4"))
             self.assertIn("26.05.4", self.on_front("sinfo --version"))

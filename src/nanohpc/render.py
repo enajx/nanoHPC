@@ -92,6 +92,40 @@ def partition_gpu_limit(config: dict[str, Any], partition: str) -> int:
     return min(limits)
 
 
+CPU_PARTITION = "cpu"
+CPU_ON_GPU_PARTITION = "cpu-on-gpu"
+
+
+def default_partition(config: dict[str, Any]) -> str:
+    """Return the name of the default partition."""
+    return next(name for name, partition in config["partitions"].items() if partition["default"])
+
+
+def cpu_track(config: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Return the machines of the CPU track, for jobs without a GPU sent to the default partition: its machines
+    without GPUs (the cpu partition, tried first), and its GPU machines that share CPUs with them (the internal
+    cpu-on-gpu partition; none when policy.cpu_job_gpu_machine_max_cpus is 0). Machines also in an interactive
+    partition stay free for interactive shells. Both are empty when the default partition takes only shells."""
+    default = default_partition(config)
+    if config["partitions"][default]["jobs"] == "interactive":
+        return [], []
+    interactive = {name for name, partition in config["partitions"].items() if partition["jobs"] == "interactive"}
+    members = {
+        name: machine
+        for name, machine in compute_machines(config).items()
+        if default in machine["partitions"] and not interactive.intersection(machine["partitions"])
+    }
+    cpu = [name for name, machine in members.items() if not machine.get("gpu")]
+    shared = [name for name, machine in members.items() if machine.get("gpu")]
+    return cpu, shared if config["policy"]["cpu_job_gpu_machine_max_cpus"] > 0 else []
+
+
+def cpu_count(machine: dict[str, Any]) -> int:
+    """Return a compute machine's logical CPUs."""
+    cpu = machine["cpu"]
+    return cpu["sockets"] * cpu["cores_per_socket"] * cpu["threads_per_core"]
+
+
 def minutes(slurm_time: str) -> int:
     """Convert a Slurm time (HH:MM:SS or D-HH:MM:SS) to whole minutes."""
     days, _, clock = slurm_time.rpartition("-")
@@ -160,7 +194,7 @@ def render_slurm_conf(config: dict[str, Any], hostnames: dict[str, str], simulat
         lines.append("SlurmdParameters=config_overrides")
     for name, machine in compute_machines(config).items():
         cpu = machine["cpu"]
-        cpus = cpu["sockets"] * cpu["cores_per_socket"] * cpu["threads_per_core"]
+        cpus = cpu_count(machine)
         gres = f" Gres=gpu:{machine['gpu']['type']}:{slurm_gpu_count(machine)}" if machine.get("gpu") else ""
         lines.append(
             f"NodeName={name} NodeHostname={hostnames[name]} NodeAddr={machine['address']} CPUs={cpus} Boards=1 SocketsPerBoard={cpu['sockets']} "
@@ -173,6 +207,27 @@ def render_slurm_conf(config: dict[str, Any], hostnames: dict[str, str], simulat
             f"Default={'YES' if partition['default'] else 'NO'} MaxTime={partition['max_time']} "
             f"DefMemPerCPU={policy['default_memory_mb_per_cpu']} DefCpuPerGPU={policy['default_cpus_per_gpu']} "
             f"QoS={name} AllowQos=normal TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1 OverSubscribe=NO State=UP"
+        )
+    # The CPU track. job_submit.lua moves jobs without a GPU sent to the default partition here: cpu first
+    # (PriorityTier=2), then cpu-on-gpu, where all of them together use at most part of each GPU machine.
+    cpu_machines, shared_machines = cpu_track(config)
+    common = (
+        f"Default=NO MaxTime={config['partitions'][default_partition(config)]['max_time']} "
+        f"DefMemPerCPU={policy['cpu_job_default_memory_mb_per_cpu']}"
+    )
+    # Fair share counts their CPU time: policy.cpu_billing_weight GPU-hours per CPU-hour.
+    billing = f"TRESBillingWeights=CPU={policy['cpu_billing_weight']:g},Mem=0,GRES/gpu=1 OverSubscribe=NO State=UP"
+    if cpu_machines:
+        lines.append(
+            f"PartitionName={CPU_PARTITION} Nodes={','.join(cpu_machines)} {common} "
+            f"QoS={CPU_PARTITION} AllowQos=normal PriorityTier=2 {billing}"
+        )
+    if shared_machines:
+        lines.append(
+            f"PartitionName={CPU_ON_GPU_PARTITION} Nodes={','.join(shared_machines)} {common} "
+            f"MaxCPUsPerNode={policy['cpu_job_gpu_machine_max_cpus']} "
+            f"MaxMemPerCPU={policy['cpu_job_gpu_machine_max_memory_mb_per_cpu']} "
+            f"QoS={CPU_ON_GPU_PARTITION} AllowQos=normal {billing}"
         )
     return "\n".join(lines) + "\n"
 
@@ -198,15 +253,23 @@ def render_job_submit(config: dict[str, Any]) -> str:
     """Return job_submit.lua: the partition tables followed by the shared rules."""
     partitions = config["partitions"]
     limits = interactive_machine_limits(config)
-    default = next(name for name, partition in partitions.items() if partition["default"])
+    default = default_partition(config)
+    policy = config["policy"]
+    cpu_machines, shared_machines = cpu_track(config)
+    machines = config["machines"]
+    track = [
+        name for name, members in ((CPU_PARTITION, cpu_machines), (CPU_ON_GPU_PARTITION, shared_machines)) if members
+    ]
+    track_types = {name: "batch" for name in track}
+    track_walls = {name: minutes(partitions[default]["max_time"]) for name in track}
     header = "\n".join(
         [
             "-- Generated by nanoHPC from cluster.yml. Explains common policy refusals; Slurm's own limits stay authoritative.",
             f"local submit_limit = {config['policy']['max_submit_jobs_per_user']}",
             f"local short_job_bonus = {config['policy']['short_job_bonus']}",
             f"local default_partition = {json.dumps(default)}",
-            f"local job_types = {lua_table({name: p['jobs'] for name, p in partitions.items()})}",
-            f"local walls = {lua_table({name: minutes(p['max_time']) for name, p in partitions.items()})}",
+            f"local job_types = {lua_table({name: p['jobs'] for name, p in partitions.items()} | track_types)}",
+            f"local walls = {lua_table({name: minutes(p['max_time']) for name, p in partitions.items()} | track_walls)}",
             f"local gpu_limits = {lua_table({name: partition_gpu_limit(config, name) for name in partitions})}",
             f"local interactive_machine_limits = {lua_table({name: wall for name, (wall, _) in limits.items()})}",
             "local interactive_machines = { "
@@ -215,6 +278,18 @@ def render_job_submit(config: dict[str, Any]) -> str:
                 for name, (_, machines) in limits.items()
             )
             + " }",
+            f"local cpu_partition = {json.dumps(CPU_PARTITION) if cpu_machines else 'nil'}",
+            f"local cpu_on_gpu_partition = {json.dumps(CPU_ON_GPU_PARTITION) if shared_machines else 'nil'}",
+            "local cpu_machines = { "
+            + ", ".join(
+                f"{{ name = {json.dumps(name)}, cpus = {cpu_count(machines[name])}, "
+                f"memory = {machines[name]['memory_mb']} }}"
+                for name in cpu_machines
+            )
+            + " }",
+            f"local cpu_on_gpu_machines = {{ {', '.join(json.dumps(name) for name in shared_machines)} }}",
+            f"local cpu_on_gpu_max_cpus = {policy['cpu_job_gpu_machine_max_cpus']}",
+            f"local cpu_on_gpu_memory_per_cpu = {policy['cpu_job_gpu_machine_max_memory_mb_per_cpu']}",
         ]
     )
     rules = resources.files("nanohpc").joinpath("files", "job_submit_rules.lua").read_text()
@@ -234,6 +309,11 @@ def render_qos(config: dict[str, Any]) -> list[dict[str, Any]]:
                 "max_gpus_per_job": partition_gpu_limit(config, name),
             }
         )
+    # The CPU track's partitions hand out no GPUs.
+    wall = wall_as_printed(config["partitions"][default_partition(config)]["max_time"])
+    for name, members in zip((CPU_PARTITION, CPU_ON_GPU_PARTITION), cpu_track(config), strict=True):
+        if members:
+            items.append({"name": name, "max_wall": wall, "max_gpus_per_user": None, "max_gpus_per_job": 0})
     return items
 
 

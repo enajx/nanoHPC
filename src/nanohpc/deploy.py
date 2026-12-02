@@ -30,6 +30,8 @@ import yaml
 from nanohpc import maintenance_lock
 from nanohpc.render import (
     compute_machines,
+    cpu_track,
+    default_partition,
     front_backup_machine,
     front_machine,
     home_clients,
@@ -687,6 +689,8 @@ def site_data(config: dict[str, Any]) -> dict[str, Any]:
         "home_quota_hard_gb": config["home"]["quota_hard_gb"],
         "scratch_cleanup_days": config["scratch"]["cleanup_days"],
         "interactive_machine_rule": " ".join(rules),
+        "cpu_job_rule": cpu_job_rule(config),
+        "fairshare_rule": fairshare_rule(config),
         "priority_rule": priority_rule(config),
         "resubmit_rule": resubmit_rule(config),
         "faq": config["faq"],
@@ -756,6 +760,50 @@ def login_note(config: dict[str, Any]) -> str:
             "so change them on the shared /home; your other files there stay."
         )
     return " ".join(sentences)
+
+
+def cpu_job_rule(config: dict[str, Any]) -> str:
+    """Return the user guide's sentences on where jobs without a GPU run (the CPU track), from cluster.yml; empty
+    when the cluster has no CPU track."""
+    cpu, shared = cpu_track(config)
+    if not cpu and not shared:
+        return ""
+    policy = config["policy"]
+    share = (
+        f"all of them together use at most {policy['cpu_job_gpu_machine_max_cpus']} CPUs and "
+        f"{policy['cpu_job_gpu_machine_max_memory_mb_per_cpu']} MiB per CPU of each machine"
+    )
+    start = f"Jobs without a GPU sent to the {default_partition(config)} partition run"
+    if cpu:
+        sentences = [f"{start} in the cpu partition, on the machines without GPUs ({', '.join(cpu)})."]
+        if shared:
+            sentences.append(
+                f"When those are full, they may run on spare CPUs of the GPU machines ({', '.join(shared)}): {share}."
+            )
+        sentences.append("A job without a GPU that does not fit on one machine without GPUs is refused.")
+    else:
+        sentences = [f"{start} on spare CPUs of the GPU machines ({', '.join(shared)}): {share}; more is refused."]
+    sentences.append(
+        f"Without --mem, a job without a GPU gets {policy['cpu_job_default_memory_mb_per_cpu']} MiB per CPU."
+    )
+    return " ".join(sentences)
+
+
+def fairshare_rule(config: dict[str, Any]) -> str:
+    """Return the Cluster policy page's sentences on what fair share counts and how fast it fades, from cluster.yml."""
+    policy = config["policy"]
+    cpu, shared = cpu_track(config)
+    weight = policy["cpu_billing_weight"]
+    if (cpu or shared) and weight > 0:
+        counted = (
+            f"Jobs without a GPU count their CPU time instead: {1 / weight:g} CPU-hours count as 1 GPU-hour. "
+            "RAM does not count."
+        )
+    else:
+        counted = "CPU and RAM do not count."
+    days, _, clock = policy["fairshare_half_life"].rpartition("-")
+    half_life = f"{int(days)} days" if days and clock == "00:00:00" else policy["fairshare_half_life"]
+    return f"{counted} Usage counts half after {half_life} (the fair-share half-life)."
 
 
 def priority_rule(config: dict[str, Any]) -> str:
