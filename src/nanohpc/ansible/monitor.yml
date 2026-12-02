@@ -79,6 +79,15 @@
   become: true
   roles: [metrics_tls, node_metrics, machine_metrics]
 
+- name: Tailscale on every machine, when tailscale.enabled is on
+  hosts: all
+  become: true
+  tasks:
+    - name: Install Tailscale and join the tailnet
+      ansible.builtin.include_role:
+        name: tailscale
+      when: nanohpc.tailscale.enabled
+
 - name: CrowdSec on every machine, or its removal when crowdsec.enabled is off
   hosts: all
   become: true

@@ -1,0 +1,5 @@
+# Tailscale (cluster.yml tailscale): the command and its state folder (the tests point them at a stand-in), and
+# where the auth key is kept on the machine for the moment of the join.
+tailscale_command: tailscale
+tailscale_state_dir: /var/lib/tailscale
+tailscale_key_on_machine: /root/.nanohpc-tailscale-key

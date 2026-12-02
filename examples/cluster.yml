@@ -157,6 +157,14 @@ crowdsec:                       # blocks addresses that attack SSH, on every mac
                                 # downloads the list; it sends nothing about attacks here (sharing, usage statistics
                                 # and the console's sharing are off). CrowdSec sees each machine's address.
 
+# Optional: join every machine to your Tailscale network (tailnet). Machines not in it yet need a reusable,
+# pre-approved auth key with the tag, as NANOHPC_TAILSCALE_AUTH_KEY in .env (never in this file); machines already
+# in it need none. Turning it off later leaves the machines in the tailnet.
+# tailscale:
+#   enabled: true
+#   tag: tag:cluster              # the tag each machine joins with (the auth key must allow it)
+#   login_address: front.example-tailnet.ts.net   # the front node's Tailscale name, shown in the user guide
+
 user_check:
   allowed_tunnels: []           # exceptions: [{user: bob, program: cloudflared, machines: [gpu4]}]
                                 # known programs: tailscale, tailscaled, cloudflared, ngrok, frpc,

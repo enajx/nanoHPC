@@ -426,6 +426,7 @@ def variables(
             "user_check": config["user_check"],
             "login_limits": login_limits_variables(config),
             "crowdsec": crowdsec_variables(config, ssh_config),
+            "tailscale": {"enabled": config["tailscale"]["enabled"], "tag": config["tailscale"]["tag"]},
             "announcements": config["announcements"],
             # None: every machine keeps its own time zone.
             "time_zone": config["time_zone"],
@@ -674,11 +675,14 @@ def site_data(config: dict[str, Any]) -> dict[str, Any]:
             f"shared machines ({', '.join(machines)}), which are kept free for interactive shells. "
             "Leave out --nodelist for those machines on longer jobs."
         )
+    # tailscale_note only when there is one, so a website built before it still reads site.json.
+    note = tailscale_note(config)
     return {
         "cluster_name": config["cluster"]["name"],
         "logo": None if website["logo"] is None else "logo" + Path(website["logo"]).suffix.lower(),
         "login_address": website["login_address"],
         "login_note": login_note(config),
+        **({"tailscale_note": note} if note else {}),
         "home_quota_soft_gb": config["home"]["quota_soft_gb"],
         "home_quota_hard_gb": config["home"]["quota_hard_gb"],
         "scratch_cleanup_days": config["scratch"]["cleanup_days"],
@@ -703,6 +707,20 @@ def crowdsec_variables(config: dict[str, Any], ssh_config: Path | None) -> dict[
         "root_login": config["cluster"].get("mode") != "monitor",
         "ssh_config": None if ssh_config is None else str(ssh_config),
     }
+
+
+def tailscale_note(config: dict[str, Any]) -> str:
+    """Return the user guide's sentences on connecting through the cluster's Tailscale network (tailscale.enabled with
+    a login_address); empty otherwise."""
+    tailscale = config["tailscale"]
+    if not tailscale["enabled"] or tailscale["login_address"] is None:
+        return ""
+    return (
+        "You can also connect through the cluster's Tailscale network: install Tailscale "
+        "(https://tailscale.com/download), sign in, and ask the cluster admin for an invite to the front node. Then "
+        f"SSH to its Tailscale name instead (ssh USER@{tailscale['login_address']}, or "
+        f"{tailscale['login_address']} as HostName in ~/.ssh/config); your key and account stay the same."
+    )
 
 
 def login_note(config: dict[str, Any]) -> str:
@@ -948,6 +966,7 @@ def prepare_monitor(
         },
         "time_zone": None,
         "crowdsec": crowdsec_variables(config, ssh_config),
+        "tailscale": {"enabled": config["tailscale"]["enabled"], "tag": config["tailscale"]["tag"]},
         "gpu_baseline": gpus,
         "metrics": {
             **METRICS,

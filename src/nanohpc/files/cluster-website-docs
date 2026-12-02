@@ -27,7 +27,10 @@ PLACEHOLDERS = (
     "priority_rule",
     "resubmit_rule",
     "login_note",
+    "tailscale_note",
 )
+# Left out of site.json when empty.
+OPTIONAL = ("tailscale_note",)
 
 
 def fill(template: str, site: dict) -> str:
@@ -36,7 +39,7 @@ def fill(template: str, site: dict) -> str:
     if unknown:
         raise ValueError("unknown placeholders in the template: " + ", ".join(unknown))
     for name in PLACEHOLDERS:
-        template = template.replace("{{" + name + "}}", str(site[name]))
+        template = template.replace("{{" + name + "}}", str(site.get(name, "") if name in OPTIONAL else site[name]))
     return template
 
 

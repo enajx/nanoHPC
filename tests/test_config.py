@@ -694,6 +694,7 @@ class SecretsTest(unittest.TestCase):
                     "deploy_webhook": None,
                     "slack_app_token": None,
                     "anthropic_api_key": None,
+                    "tailscale_auth_key": None,
                 },
             )
 
@@ -722,6 +723,7 @@ class SecretsTest(unittest.TestCase):
                     "deploy_webhook": secret,
                     "slack_app_token": None,
                     "anthropic_api_key": None,
+                    "tailscale_auth_key": None,
                 },
             )
 
@@ -737,6 +739,7 @@ class SecretsTest(unittest.TestCase):
                     "deploy_webhook": None,
                     "slack_app_token": None,
                     "anthropic_api_key": None,
+                    "tailscale_auth_key": None,
                 },
             )
 

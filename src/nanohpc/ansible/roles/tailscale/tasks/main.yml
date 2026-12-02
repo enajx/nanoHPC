@@ -1,0 +1,114 @@
+# Tailscale (cluster.yml tailscale.enabled): installs Tailscale from its apt repository, starts tailscaled at boot,
+# and joins the machine to the tailnet with tailscale.tag, --accept-dns=false and its cluster.yml name, using the
+# auth key NANOHPC_TAILSCALE_AUTH_KEY from .env (copied to the machine only for the join, then removed). A machine
+# already joined with the tag is not joined again and needs no key. Turning tailscale.enabled off changes nothing:
+# nanoHPC never takes a machine out of the tailnet.
+# An old /var/lib/tailscale from a previous owner blocks the join ("node key already exists"): the deploy stops and
+# names it; move it aside by hand (mv /var/lib/tailscale /root/tailscale-state-old) and deploy again.
+
+- name: Read Tailscale's status
+  ansible.builtin.command:
+    argv: ["{{ tailscale_command }}", "status", "--json"]
+  register: tailscale_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Note whether the machine is in the tailnet with its tag
+  ansible.builtin.set_fact:
+    tailscale_joined: >-
+      {{ tailscale_status.rc == 0
+         and (tailscale_status.stdout | from_json).BackendState == 'Running'
+         and nanohpc.tailscale.tag in ((tailscale_status.stdout | from_json).Self.Tags | default([], true)) }}
+
+- name: Join the machine to the tailnet
+  when: not tailscale_joined
+  block:
+    - name: Require the auth key
+      ansible.builtin.assert:
+        that: nanohpc_secrets.tailscale_auth_key | default(none, true) is not none
+        fail_msg: >-
+          {{ inventory_hostname }} is not in the tailnet with {{ nanohpc.tailscale.tag }}: put a Tailscale auth key
+          (reusable, pre-approved, with {{ nanohpc.tailscale.tag }}) in .env next to cluster.yml as
+          NANOHPC_TAILSCALE_AUTH_KEY, or turn tailscale.enabled off.
+
+    - name: Look for old Tailscale state
+      ansible.builtin.stat:
+        path: "{{ tailscale_state_dir }}/tailscaled.state"
+      register: tailscale_old_state
+
+    - name: Stop when old state is there on a machine that is not joined
+      ansible.builtin.fail:
+        msg: >-
+          {{ tailscale_state_dir }}/tailscaled.state exists but {{ inventory_hostname }} is not in the tailnet with
+          {{ nanohpc.tailscale.tag }} (status: {{ tailscale_status.stdout | default('') | truncate(200) }}). If it is
+          from a previous owner, move it aside by hand (mv {{ tailscale_state_dir }} /root/tailscale-state-old) and
+          deploy again.
+      when: tailscale_old_state.stat.exists
+
+    # The same two files Tailscale's install script writes, so a machine set up either way looks the same.
+    - name: Install Tailscale's package signing key
+      ansible.builtin.get_url:
+        url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_facts.distribution_release }}.noarmor.gpg"
+        dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+        mode: "0644"
+
+    - name: Add Tailscale's package source
+      ansible.builtin.get_url:
+        url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_facts.distribution_release }}.tailscale-keyring.list"
+        dest: /etc/apt/sources.list.d/tailscale.list
+        mode: "0644"
+      register: tailscale_source
+
+    # A dry run writes no package source, so apt and systemd cannot see Tailscale yet.
+    - name: Install Tailscale and start it at boot
+      when: not (ansible_check_mode and tailscale_source is changed)
+      block:
+        - name: Install Tailscale
+          ansible.builtin.apt:
+            name: tailscale
+            update_cache: true
+
+        - name: Start tailscaled now and at boot
+          ansible.builtin.systemd_service:
+            name: tailscaled
+            enabled: true
+            state: started
+
+    - name: Join with the tag, without Tailscale's DNS
+      block:
+        - name: Copy the auth key, readable only by root
+          ansible.builtin.copy:
+            content: "{{ nanohpc_secrets.tailscale_auth_key }}\n"
+            dest: "{{ tailscale_key_on_machine }}"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+
+        - name: Join the tailnet
+          ansible.builtin.command:
+            argv:
+              - "{{ tailscale_command }}"
+              - up
+              - "--auth-key=file:{{ tailscale_key_on_machine }}"
+              - "--advertise-tags={{ nanohpc.tailscale.tag }}"
+              - --accept-dns=false
+              - "--hostname={{ inventory_hostname }}"
+              - --timeout=120s
+          changed_when: true
+      always:
+        - name: Remove the auth key
+          ansible.builtin.file:
+            path: "{{ tailscale_key_on_machine }}"
+            state: absent
+
+    - name: Check the machine is in the tailnet with its tag
+      ansible.builtin.command:
+        argv: ["{{ tailscale_command }}", "status", "--json"]
+      register: tailscale_after
+      changed_when: false
+      failed_when: >-
+        (tailscale_after.stdout | from_json).BackendState != 'Running'
+        or nanohpc.tailscale.tag not in ((tailscale_after.stdout | from_json).Self.Tags | default([], true))
+      when: not ansible_check_mode

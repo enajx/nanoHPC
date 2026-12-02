@@ -92,6 +92,7 @@ class MonitorDeployTest(unittest.TestCase):
             "agent": dict(AGENT_DEFAULTS),
             "nanohpc_version": None,
             "crowdsec": {"enabled": False, "never_block": [], "community_list": False},
+            "tailscale": {"enabled": False, "tag": "tag:cluster", "login_address": None},
             "secrets": {},
         }
         with tempfile.TemporaryDirectory() as directory:

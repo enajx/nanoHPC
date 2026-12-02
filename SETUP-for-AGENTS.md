@@ -60,7 +60,10 @@ For each machine the administrator names (a hostname, an address, or a host from
   hostname to reach the front node on port 80 from the internet, or `own` with the administrator's
   certificate files), an optional `logo`, and `allow` to limit it to some networks.
 - Suggest, as optional, a private network such as WireGuard or Tailscale for security and simpler
-  administrator access.
+  administrator access. `tailscale.enabled: true` joins every machine to the administrator's tailnet with
+  `tailscale.tag` (default `tag:cluster`); machines not in it yet need a reusable, pre-approved auth key with that
+  tag as `NANOHPC_TAILSCALE_AUTH_KEY` in `.env`. `tailscale.login_address` (the front node's Tailscale name) adds a
+  line on connecting through Tailscale to the user guide. The administrator invites users from Tailscale.
 - If the lab's own website should show the cluster site, `nanohpc forwarding-rules cluster.yml` prints the
   rules for their web server.
 
