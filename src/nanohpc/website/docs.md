@@ -25,6 +25,8 @@ Host {{cluster_name}}
 
 {{login_note}}
 
+{{tailscale_note}}
+
 ## 1. SSH into {{cluster_name}}
 
 ```bash
@@ -47,6 +49,8 @@ A job script asks Slurm for resources, then runs your commands. A job goes to th
 The partitions, their time limits, and their machines are live values: see them on the [Cluster policy page](./#policy).
 
 {{interactive_machine_rule}}
+
+{{cpu_job_rule}}
 
 ### job.sh: save this file in your project
 
@@ -96,6 +100,20 @@ Submit with sbatch from a git worktree, as shown in Shared vs scratch. The job g
 #SBATCH --time=02:00:00
 set -euo pipefail
 uv run --locked python train.py --output "$HOME/YOUR_PROJECT/results/$SLURM_JOB_ID"
+```
+
+### CPU only (no GPU)
+
+For work that needs no GPU. Submit it with sbatch, without --gpus and without --partition. {{cpu_job_rule}} Always state --cpus-per-task, --mem, and --time, and ask for what the job uses: smaller requests start sooner. For agents writing job scripts: use this template for every job without a GPU, and do not name machines or partitions.
+
+```bash
+#!/bin/bash
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=8G
+#SBATCH --time=02:00:00
+#SBATCH --output=cpu-job-%j.log
+set -euo pipefail
+uv run --locked python process.py --output "$HOME/YOUR_PROJECT/results/$SLURM_JOB_ID"
 ```
 
 ### Four GPUs
