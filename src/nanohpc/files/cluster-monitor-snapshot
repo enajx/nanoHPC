@@ -435,6 +435,21 @@ def overview_jobs(jobs: list[dict], now: int) -> list[dict]:
     return result
 
 
+# Partitions users never see on the website, and the partition shown for their jobs instead: cpu-on-gpu is the GPU
+# machines' share for jobs without a GPU, which reach it only through cpu (nanoHPC's CPU track).
+INTERNAL_PARTITIONS = {"cpu-on-gpu": "cpu"}
+
+
+def public_partition(names: str) -> str:
+    """Return a job's comma-separated partitions as users see them: internal ones shown as their public one, once."""
+    shown: list[str] = []
+    for name in names.split(","):
+        name = INTERNAL_PARTITIONS.get(name, name)
+        if name and name not in shown:
+            shown.append(name)
+    return ",".join(shown)
+
+
 def requested_cpus_and_memory(tres: str) -> tuple[int, int]:
     """Read requested CPUs and memory bytes from a Slurm TRES string such as cpu=4,mem=32G."""
     values = dict(item.split("=", 1) for item in tres.split(",") if "=" in item)
@@ -475,7 +490,7 @@ def queue_metrics(jobs: list[dict], now: int) -> list[str]:
             "state": state,
             "reason": job["state_reason"] if state == "PENDING" else "",
             "node": job.get("nodes", ""),
-            "partition": job.get("partition", ""),
+            "partition": public_partition(job.get("partition", "")),
         }
         cpus, memory_bytes = requested_cpus_and_memory(job["tres_req_str"])
         start = job["start_time"]["number"] if job["start_time"]["set"] else 0
@@ -524,7 +539,7 @@ def finished_job_metrics(records: str, active_ids: set[str], now: int) -> list[s
             "state": state.split()[0],
             "reason": "",
             "node": "" if node == "None assigned" else node,
-            "partition": partition,
+            "partition": public_partition(partition),
         }
         values = {
             "requested_gpus": gpu_count(tres),
@@ -651,6 +666,16 @@ def collect(
     partition_summary = []
     for partition in partitions:
         name = partition["PartitionName"]
+        if name in INTERNAL_PARTITIONS:
+            # Its limits show under the public partition its jobs come through.
+            policies.append(
+                {
+                    "name": f"{INTERNAL_PARTITIONS[name]}: on the GPU machines {partition['Nodes']} (most)",
+                    "value": f"{partition.get('MaxCPUsPerNode', 'UNLIMITED')} CPUs per machine for all these jobs "
+                    f"together, {partition.get('MaxMemPerCPU', 'UNLIMITED')} MiB per CPU",
+                }
+            )
+            continue
         partition_summary.append(
             {
                 "name": name,
@@ -668,6 +693,8 @@ def collect(
             ]
         )
     for name, wall, limit, tres, per_job in (row[:5] for row in qos):
+        if name in INTERNAL_PARTITIONS:
+            continue
         if limit:
             policies.append({"name": f"{name}: running + pending jobs per user", "value": limit})
         if tres:
@@ -727,7 +754,9 @@ def collect(
         compute = status(node["NodeName"], node["State"], total)
         compute["total_gpus"] = total
         compute["available_gpus"] = slurm_available_gpus(node)
-        compute["partitions"] = [part for part in node.get("Partitions", "").split(",") if part]
+        compute["partitions"] = [
+            part for part in node.get("Partitions", "").split(",") if part and part not in INTERNAL_PARTITIONS
+        ]
         reason = maintenance_reason(node["State"], node.get("Reason", ""), compute["partitions"], down)
         if reason:
             apply_maintenance(compute, reason)

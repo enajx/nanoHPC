@@ -66,6 +66,11 @@ POLICY_DEFAULTS: dict[str, Any] = {
     "age_weight": 0,
     "age_max": "7-00:00:00",
     "short_job_bonus": 5000,
+    # The CPU track: jobs without a GPU run on the compute machines without GPUs first, then on a capped share of
+    # each GPU machine (0 CPUs: never on the GPU machines).
+    "cpu_job_default_memory_mb_per_cpu": 1024,
+    "cpu_job_gpu_machine_max_cpus": 32,
+    "cpu_job_gpu_machine_max_memory_mb_per_cpu": 2048,
 }
 HOME_DEFAULTS: dict[str, Any] = {"quota_soft_gb": 300, "quota_hard_gb": 400}
 SCRATCH_DEFAULTS: dict[str, Any] = {"cleanup_days": 14, "job_retention_days": 7}
@@ -573,6 +578,9 @@ def check_partitions(checker: Checker, value: Any) -> dict[str, dict[str, Any]]:
         if name == "normal":
             checker.fail(f"{path}:", "the name normal is reserved by Slurm")
             continue
+        if name in ("cpu", "cpu-on-gpu"):
+            checker.fail(f"{path}:", f"the name {name} is reserved by nanoHPC for jobs without a GPU")
+            continue
         partition = checker.mapping(
             item, path, ("max_time",), ("default", "jobs", "max_gpus_per_user", "max_time_on_interactive_machines")
         )
@@ -890,10 +898,15 @@ def check_policy(checker: Checker, value: Any) -> dict[str, Any]:
         "default_cpus_per_gpu",
         "default_memory_mb_per_cpu",
         "fairshare_weight",
+        "cpu_job_default_memory_mb_per_cpu",
+        "cpu_job_gpu_machine_max_memory_mb_per_cpu",
     ):
         checker.positive(policy[key], f"policy.{key}")
-    # 0 turns these priority parts off.
-    for key in ("age_weight", "short_job_bonus"):
+    default, most = policy["cpu_job_default_memory_mb_per_cpu"], policy["cpu_job_gpu_machine_max_memory_mb_per_cpu"]
+    if whole(default) and whole(most) and default > most:
+        checker.fail("policy.cpu_job_default_memory_mb_per_cpu", f"must be at most {most}, the GPU machines' limit")
+    # 0 turns these priority parts off; 0 CPUs keeps jobs without a GPU off the GPU machines.
+    for key in ("age_weight", "short_job_bonus", "cpu_job_gpu_machine_max_cpus"):
         if not whole(policy[key]) or policy[key] < 0:
             checker.fail(f"policy.{key}", "must be 0 or a positive integer")
     checker.gpu_limit(policy["max_gpus_per_user"], "policy.max_gpus_per_user")

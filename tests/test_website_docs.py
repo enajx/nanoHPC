@@ -16,6 +16,7 @@ SITE = {
     "home_quota_hard_gb": 400,
     "scratch_cleanup_days": 14,
     "interactive_machine_rule": "A main job asking for more than 4 hours avoids gpu4.",
+    "cpu_job_rule": "Jobs without a GPU run in the cpu partition.",
     "priority_rule": "Waiting time does not add priority.",
     "resubmit_rule": "No.",
     "login_note": "",

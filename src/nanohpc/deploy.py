@@ -30,6 +30,8 @@ import yaml
 from nanohpc import maintenance_lock
 from nanohpc.render import (
     compute_machines,
+    cpu_track,
+    default_partition,
     front_backup_machine,
     front_machine,
     home_clients,
@@ -683,6 +685,7 @@ def site_data(config: dict[str, Any]) -> dict[str, Any]:
         "home_quota_hard_gb": config["home"]["quota_hard_gb"],
         "scratch_cleanup_days": config["scratch"]["cleanup_days"],
         "interactive_machine_rule": " ".join(rules),
+        "cpu_job_rule": cpu_job_rule(config),
         "priority_rule": priority_rule(config),
         "resubmit_rule": resubmit_rule(config),
         "faq": config["faq"],
@@ -735,6 +738,33 @@ def login_note(config: dict[str, Any]) -> str:
             "history, git, editor and tool settings, login tokens) are replaced by their copy from the shared /home, "
             "so change them on the shared /home; your other files there stay."
         )
+    return " ".join(sentences)
+
+
+def cpu_job_rule(config: dict[str, Any]) -> str:
+    """Return the user guide's sentences on where jobs without a GPU run (the CPU track), from cluster.yml; empty
+    when the cluster has no CPU track."""
+    cpu, shared = cpu_track(config)
+    if not cpu and not shared:
+        return ""
+    policy = config["policy"]
+    share = (
+        f"all of them together use at most {policy['cpu_job_gpu_machine_max_cpus']} CPUs and "
+        f"{policy['cpu_job_gpu_machine_max_memory_mb_per_cpu']} MiB per CPU of each machine"
+    )
+    start = f"Jobs without a GPU sent to the {default_partition(config)} partition run"
+    if cpu:
+        sentences = [f"{start} in the cpu partition, on the machines without GPUs ({', '.join(cpu)})."]
+        if shared:
+            sentences.append(
+                f"When those are full, they may run on spare CPUs of the GPU machines ({', '.join(shared)}): {share}."
+            )
+        sentences.append("A job without a GPU that does not fit on one machine without GPUs is refused.")
+    else:
+        sentences = [f"{start} on spare CPUs of the GPU machines ({', '.join(shared)}): {share}; more is refused."]
+    sentences.append(
+        f"Without --mem, a job without a GPU gets {policy['cpu_job_default_memory_mb_per_cpu']} MiB per CPU."
+    )
     return " ".join(sentences)
 
 

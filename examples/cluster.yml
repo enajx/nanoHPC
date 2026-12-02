@@ -111,6 +111,12 @@ policy:
   age_weight: 0                 # waiting time (0: waiting adds no priority)
   age_max: "7-00:00:00"
   short_job_bonus: 5000         # shorter --time: up to this many points, 0 at the default partition's max_time
+  # Jobs without a GPU sent to the default partition run on its machines without GPUs first (partition cpu), then
+  # on its GPU machines that are not in an interactive partition, all of them together using at most this part
+  # of each GPU machine (0 CPUs: never on the GPU machines).
+  cpu_job_default_memory_mb_per_cpu: 1024    # without --mem
+  cpu_job_gpu_machine_max_cpus: 4
+  cpu_job_gpu_machine_max_memory_mb_per_cpu: 1024
 
 home:
   quota_soft_gb: 300

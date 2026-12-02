@@ -77,7 +77,7 @@ class InteractiveMachineLimitTests(unittest.TestCase):
         )
 
     def test_long_main_job_excludes_shared_interactive_machine(self) -> None:
-        base = 'user_id=1000, partition="main", script="#!/bin/bash"'
+        base = 'user_id=1000, partition="main", script="#!/bin/bash", tres_per_node="gres/gpu:1"'
         self.assertEqual(run_lua(f"{{{base}, time_limit=241}}", None, 1000), (0, "", "gpu4"))
         self.assertEqual(run_lua(f'{{{base}, time_limit=241, exc_nodes="cpu1"}}', None, 1000), (0, "", "cpu1,gpu4"))
         self.assertEqual(run_lua(f'{{{base}, time_limit=241, exc_nodes="gpu4"}}', None, 1000), (0, "", "gpu4"))
@@ -98,18 +98,24 @@ class InteractiveMachineLimitTests(unittest.TestCase):
 
     def test_explicit_interactive_machine_is_refused_for_long_job(self) -> None:
         code, message, _ = run_lua(
-            '{user_id=1000, partition="main", script="x", time_limit=241, req_nodes="gpu4"}', None, 1000
+            '{user_id=1000, partition="main", script="x", tres_per_node="gres/gpu:1", time_limit=241, req_nodes="gpu4"}',
+            None,
+            1000,
         )
         self.assertEqual(code, 1)
         self.assertIn("gpu4", message)
         code, message, _ = run_lua(
-            '{user_id=1000, partition="main", script="x", time_limit=241, req_nodes="gpu[2,4]"}', None, 1000
+            '{user_id=1000, partition="main", script="x", tres_per_node="gres/gpu:1", time_limit=241, req_nodes="gpu[2,4]"}',
+            None,
+            1000,
         )
         self.assertEqual(code, 1)
         self.assertIn("gpu4", message)
         self.assertIn("4 hours", message)
         code, message, _ = run_lua(
-            '{user_id=1000, partition="main", script="x", time_limit=241, req_nodes="gpu[3-4]"}', None, 1000
+            '{user_id=1000, partition="main", script="x", tres_per_node="gres/gpu:1", time_limit=241, req_nodes="gpu[3-4]"}',
+            None,
+            1000,
         )
         self.assertEqual(code, 1)
         self.assertIn("gpu4", message)

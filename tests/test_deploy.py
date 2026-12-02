@@ -203,6 +203,7 @@ class PrepareTest(unittest.TestCase):
                 "home_quota_hard_gb": 400,
                 "scratch_cleanup_days": 14,
                 "interactive_machine_rule": "A main job asking for more than 4 hours does not run on the interactive partition's shared machines (gpu4), which are kept free for interactive shells. Leave out --nodelist for those machines on longer jobs.",
+                "cpu_job_rule": "Jobs without a GPU sent to the main partition run in the cpu partition, on the machines without GPUs (cpu1). When those are full, they may run on spare CPUs of the GPU machines (gpu2): all of them together use at most 4 CPUs and 1024 MiB per CPU of each machine. A job without a GPU that does not fit on one machine without GPUs is refused. Without --mem, a job without a GPU gets 1024 MiB per CPU.",
                 "priority_rule": "Jobs with a shorter --time get a bonus of up to 5000 points that falls in a straight line to 0 at the main partition's time limit (24:00:00); it shows in the SITE column of sprio. Waiting time does not add priority.",
                 "resubmit_rule": "No. Priority comes from the GPU-hours you used over time (fair share) and the --time you ask for, and it is recomputed every minute. Cancelling and resubmitting does not change these, so it does not lower your priority.",
                 "faq": [],

@@ -137,13 +137,13 @@ class QosTest(unittest.TestCase):
 
     def test_cpu_only_partition_refuses_gpus(self) -> None:
         def cpu_partition(raw: dict[str, Any]) -> None:
-            raw["partitions"]["cpu"] = {"max_time": "12:00:00"}
-            raw["machines"]["cpu1"]["partitions"] = ["cpu"]
+            raw["partitions"]["cpuonly"] = {"max_time": "12:00:00"}
+            raw["machines"]["cpu1"]["partitions"] = ["cpuonly"]
 
         qos = {
             item["name"]: item for item in render(config_of(cpu_partition), names(config_of(cpu_partition)), False).qos
         }
-        self.assertEqual(qos["cpu"]["max_gpus_per_job"], 0)
+        self.assertEqual(qos["cpuonly"]["max_gpus_per_job"], 0)
 
 
 class JobSubmitTest(unittest.TestCase):
@@ -151,8 +151,14 @@ class JobSubmitTest(unittest.TestCase):
 
     def test_partition_tables(self) -> None:
         lua = render(config_of(), names(config_of()), False).job_submit_lua
-        self.assertIn('local job_types = { ["main"] = "batch", ["interactive"] = "interactive" }', lua)
-        self.assertIn('local walls = { ["main"] = 1440, ["interactive"] = 480 }', lua)
+        self.assertIn(
+            'local job_types = { ["main"] = "batch", ["interactive"] = "interactive", ["cpu"] = "batch", '
+            '["cpu-on-gpu"] = "batch" }',
+            lua,
+        )
+        self.assertIn(
+            'local walls = { ["main"] = 1440, ["interactive"] = 480, ["cpu"] = 1440, ["cpu-on-gpu"] = 1440 }', lua
+        )
         self.assertIn('local gpu_limits = { ["main"] = 6, ["interactive"] = 2 }', lua)
         self.assertIn('local default_partition = "main"', lua)
         self.assertIn("local submit_limit = 30", lua)

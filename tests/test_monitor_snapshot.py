@@ -33,12 +33,13 @@ if os.environ.get('TEST_FAIL') == name: sys.exit(2)
 if name=='sacct' and os.environ.get('SLURM_TIME_FORMAT')!='%s': sys.exit(4)
 if name=='scontrol' and 'nodes' in args:
  allocated=os.environ.get('TEST_ALLOCATED_GPUS','2')
- print('NodeName=gpu1 State=' + os.environ.get('TEST_NODE_STATE','MIXED') + ' Reason=' + os.environ.get('TEST_DRAIN_REASON','None') + ' Partitions=interactive,main CfgTRES=cpu=32,gres/gpu=4,gres/gpu:a6000=4 AllocTRES=cpu=8,gres/gpu=' + allocated + ',gres/gpu:a6000=' + allocated)
+ print('NodeName=gpu1 State=' + os.environ.get('TEST_NODE_STATE','MIXED') + ' Reason=' + os.environ.get('TEST_DRAIN_REASON','None') + ' Partitions=interactive,main,cpu-on-gpu CfgTRES=cpu=32,gres/gpu=4,gres/gpu:a6000=4 AllocTRES=cpu=8,gres/gpu=' + allocated + ',gres/gpu:a6000=' + allocated)
  print('NodeName=cpu1 State=IDLE Partitions=main CfgTRES=cpu=16,mem=64G AllocTRES=')
 elif name=='scontrol' and 'partition' in args:
  state='DOWN' if os.environ.get('TEST_PARTITIONS_DOWN') else 'UP'
  print('PartitionName=interactive State=' + state + ' Default=NO Nodes=gpu1 MaxTime=08:00:00 DefMemPerCPU=8192 JobDefaults=DefCpuPerGPU=4 TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1')
  print('PartitionName=main State=' + state + ' Default=YES Nodes=gpu1,cpu1 MaxTime=1-00:00:00 DefMemPerCPU=8192 JobDefaults=DefCpuPerGPU=4 TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1')
+ print('PartitionName=cpu-on-gpu State=' + state + ' Default=NO Nodes=gpu1 MaxTime=1-00:00:00 MaxCPUsPerNode=8 DefMemPerCPU=1024 MaxMemPerCPU=2048 TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1')
 elif name=='scontrol' and 'reservation' in args and '--json' in args:
  future=int((now+timedelta(days=2)).timestamp())
  print(json.dumps({'reservations':[
@@ -52,7 +53,7 @@ elif name=='scontrol' and 'hostnames' in args:
 elif name=='scontrol':
  print('PriorityFlags = NO_FAIR_TREE\\nPriorityWeightFairshare = 40000\\nPriorityWeightAge = 1000\\nPriorityDecayHalfLife = 45-00:00:00\\nPriorityMaxAge = 7-00:00:00')
 elif name=='squeue' and '--json' in args:
- print(json.dumps({'jobs':[{'job_id':1,'name':'test \\"job\\"','user_name':'alice','job_state':['RUNNING'],'state_reason':'None','nodes':'gpu1','tres_req_str':'cpu=4,mem=32G,node=1,gres/gpu=1','start_time':{'number':100,'set':True},'submit_time':{'number':90,'set':True},'priority':{'number':2500,'set':True},'time_limit':{'set':True,'infinite':False,'number':1430}}, {'job_id':2,'name':'cpu\\tjob','user_name':'bob','job_state':['PENDING'],'state_reason':'Dependency','tres_req_str':'cpu=2,mem=128M,node=1','start_time':{'number':9999999999,'set':True},'submit_time':{'number':90,'set':True},'priority':{'number':100,'set':True},'time_limit':{'set':False,'infinite':True,'number':0}}]}))
+ print(json.dumps({'jobs':[{'job_id':1,'name':'test \\"job\\"','user_name':'alice','job_state':['RUNNING'],'state_reason':'None','nodes':'gpu1','tres_req_str':'cpu=4,mem=32G,node=1,gres/gpu=1','start_time':{'number':100,'set':True},'submit_time':{'number':90,'set':True},'priority':{'number':2500,'set':True},'time_limit':{'set':True,'infinite':False,'number':1430}}, {'job_id':2,'name':'cpu\\tjob','user_name':'bob','job_state':['PENDING'],'state_reason':'Dependency','partition':'cpu,cpu-on-gpu','tres_req_str':'cpu=2,mem=128M,node=1','start_time':{'number':9999999999,'set':True},'submit_time':{'number':90,'set':True},'priority':{'number':100,'set':True},'time_limit':{'set':False,'infinite':True,'number':0}}]}))
 elif name=='squeue': print('1|alice|RUNNING\\n2|bob|PENDING')
 elif name=='sshare': print('|5000|\\nroot|0|1\\nalice|3600|0.25\\nbob|1800|0.5')
 elif name=='sprio': print('2|bob|5010|5000|10')
@@ -340,7 +341,18 @@ class SnapshotTests(unittest.TestCase):
                     {"name": "main", "default": True, "max_time": "1-00:00:00", "nodes": "gpu1,cpu1"},
                 ],
             )
+            # cpu-on-gpu is internal: its limits show under cpu, its jobs as cpu, and it is never named.
+            self.assertIn(
+                {
+                    "name": "cpu: on the GPU machines gpu1 (most)",
+                    "value": "8 CPUs per machine for all these jobs together, 2048 MiB per CPU",
+                },
+                data["policies"],
+            )
+            self.assertNotIn("cpu-on-gpu", output.read_text())
             text = metrics.read_text()
+            self.assertIn('job_name="cpu job",state="PENDING",reason="Dependency",node="",partition="cpu"} 1', text)
+            self.assertNotIn("cpu-on-gpu", text)
             self.assertIn('cluster_allocated_gpu_hours{user="alice"} 4.5', text)
             self.assertIn('cluster_node_available_gpus{node="gpu1"} 2', text)
             self.assertIn('cluster_node_allocated_gpus{node="gpu1"} 2', text)
