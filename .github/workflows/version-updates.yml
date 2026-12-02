@@ -1,0 +1,66 @@
+# Weekly version updates: scripts/version_updates.py finds new releases of the downloaded programs (Grafana,
+# Prometheus, Alertmanager, node_exporter, Node.js, uv, certbot), changes their versions and SHA-256 pins in
+# src/nanohpc/deploy.py and the tests that follow them, the unit tests run, and a pull request is opened (or
+# updated) from the version-updates branch. A pull request opened with the job's token starts no other
+# workflow, so the tests run here. Nothing is merged without a person.
+name: Version updates
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'  # Mondays 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: version-updates
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Find new releases and change the pins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/version_updates.py --repo . --message "$RUNNER_TEMP/message"
+
+      - name: Stop when nothing changed
+        id: changed
+        run: |
+          if git diff --quiet; then echo "changed=no" >> "$GITHUB_OUTPUT"; else echo "changed=yes" >> "$GITHUB_OUTPUT"; fi
+          git diff --stat
+
+      - name: Run the unit tests
+        if: steps.changed.outputs.changed == 'yes'
+        run: >-
+          uv run --locked python -m unittest
+          tests.test_version_updates tests.test_config tests.test_render tests.test_deploy
+          tests.test_machine_status tests.test_monitor_snapshot
+          tests.test_slurm_change_check tests.test_backup_alert_weekly
+          tests.test_cluster_cancel tests.test_website_build
+
+      - name: Open or update the pull request
+        if: steps.changed.outputs.changed == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c version-updates
+          git commit -q -a -F "$RUNNER_TEMP/message"
+          git push --force origin version-updates
+          if [ -z "$(gh pr list --head version-updates --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base "${{ github.event.repository.default_branch }}" --head version-updates \
+              --title "$(head -n 1 "$RUNNER_TEMP/message")" --body "$(tail -n +3 "$RUNNER_TEMP/message")"
+          else
+            gh pr edit version-updates --body "$(tail -n +3 "$RUNNER_TEMP/message")"
+          fi
