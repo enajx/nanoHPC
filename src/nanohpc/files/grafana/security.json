@@ -80,13 +80,13 @@
           "refId": "A",
           "expr": "sum(increase(cluster_security_refused_logins_total{machine=~\"$machine\"}[24h]))",
           "instant": true,
-          "legendFormat": "24 hours"
+          "legendFormat": "24h"
         },
         {
           "refId": "B",
           "expr": "sum(increase(cluster_security_refused_logins_total{machine=~\"$machine\"}[7d]))",
           "instant": true,
-          "legendFormat": "7 days"
+          "legendFormat": "7d"
         }
       ]
     },
@@ -147,13 +147,13 @@
           "refId": "A",
           "expr": "sum(cluster_security_blocks_24h{machine=~\"$machine\"})",
           "instant": true,
-          "legendFormat": "24 hours"
+          "legendFormat": "24h"
         },
         {
           "refId": "B",
           "expr": "sum(cluster_security_blocks_7d{machine=~\"$machine\"})",
           "instant": true,
-          "legendFormat": "7 days"
+          "legendFormat": "7d"
         },
         {
           "refId": "C",
@@ -165,7 +165,7 @@
     },
     {
       "id": 12,
-      "title": "CrowdSec dropped (packets)",
+      "title": "CrowdSec dropped",
       "type": "stat",
       "gridPos": {
         "x": 12,
@@ -220,13 +220,13 @@
           "refId": "A",
           "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\"}[24h]))",
           "instant": true,
-          "legendFormat": "24 hours"
+          "legendFormat": "24h"
         },
         {
           "refId": "B",
           "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\"}[7d]))",
           "instant": true,
-          "legendFormat": "7 days"
+          "legendFormat": "7d"
         }
       ]
     },
@@ -292,7 +292,7 @@
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "**SSH refused**: failed logins from outside that SSH itself turned down (no valid key, or a made-up user name). **CrowdSec blocks**: attackers CrowdSec blocked for 4 hours after repeated failures. **CrowdSec dropped**: their traffic the firewall then turned away, in packets. The cluster's machines and the networks listed in cluster.yml are never counted or blocked."
+        "content": "**SSH refused**: logins SSH turned down (no valid key, or a made-up user name). **CrowdSec blocks**: attackers blocked for 4 hours after repeated failures here. **Dropped**: their traffic the firewall turned away, in packets. The cluster's machines and the networks listed in cluster.yml are never counted or blocked."
       }
     },
     {

@@ -475,7 +475,7 @@ class SecurityDashboardTest(unittest.TestCase):
         # No panel lists single addresses.
         self.assertNotIn("address", json.dumps(dashboard).lower())
         titles = [panel["title"] for panel in dashboard["panels"]]
-        for title in ("SSH refused", "CrowdSec blocks", "Top countries, last 7 days"):
+        for title in ("SSH refused", "CrowdSec blocks", "CrowdSec dropped", "Top countries, last 7 days"):
             self.assertIn(title, titles)
         self.assertLessEqual(max(panel["gridPos"]["y"] + panel["gridPos"]["h"] for panel in dashboard["panels"]), 25)
 
