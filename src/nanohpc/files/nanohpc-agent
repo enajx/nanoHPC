@@ -782,8 +782,6 @@ class Ledger:
 Run = Callable[[list[str], str, str, str, str | None], dict]
 # code(request) -> answer: ask_code with the socket filled in.
 Code = Callable[[dict], dict]
-DIFF_SHOWN = 3500  # characters of a diff per Slack message
-DIFF_MESSAGES = 4  # messages at most; a longer diff is cut and says so
 
 
 class Approvals:
@@ -846,25 +844,19 @@ class Approvals:
 
     def ask_push(self, staged: dict, message: str, requester: str, client, channel: str, thread: str,
                  held: list[Callable[[], None]]) -> str:
-        """Hold a staged code change's diff and Approve message in `held` (posted after the reply); a push always
-        waits for an approver's click, whoever asked."""
-        diff = staged["diff"]
-        parts = [diff[start : start + DIFF_SHOWN] for start in range(0, len(diff), DIFF_SHOWN)][:DIFF_MESSAGES]
+        """Hold a staged code change's Approve message in `held` (posted after the reply): the commit message and
+        the changed files (git diff --stat), not the diff, which floods the thread. A push always waits for an
+        approver's click, whoever asked."""
         text = mask(f"{self.who(channel, requester)} to commit and push:\n```{message}\n\n{staged['stat']}```")
 
         def show() -> None:
-            for part in parts:
-                client.chat_postMessage(channel=channel, thread_ts=thread, text=f"```{part}```")
-            if len(diff) > DIFF_SHOWN * DIFF_MESSAGES:
-                client.chat_postMessage(channel=channel, thread_ts=thread, text=(
-                    f"_The diff is cut: {len(diff) - DIFF_SHOWN * DIFF_MESSAGES} more characters are not shown._"))
             self.post_buttons(client, channel, thread, text, "push",
                               {"tree": staged["tree"], "message": message, "requester": requester})
 
         held.append(show)
-        return ("Not pushed yet. The diff and its Approve and Deny buttons are posted in the thread right after your "
-                "reply; when an approver clicks Approve, it is committed and pushed. Stop here and tell the person "
-                "it waits for their Approve below.")
+        return ("Not pushed yet. The commit message, the changed files and the Approve and Deny buttons are posted in "
+                "the thread right after your reply; when an approver clicks Approve, it is committed and pushed. Stop "
+                "here and tell the person it waits for their Approve below.")
 
     def click(self, body: dict, client) -> None:
         """An Approve or Deny click: only an approver's counts, and each change is decided once."""
@@ -1210,8 +1202,10 @@ def make_answer(config: dict) -> Answer:
             post(f"_Work folder: {started['output']}_")
             return {"content": [{"type": "text", "text": started["output"]}]}
 
-        @tool("propose_push", "Show your edits in the work folder as a diff in the thread, with a commit message, "
-              "and wait for an approver's Approve; only then are they committed and pushed.", {"message": str})
+        @tool("propose_push", "Post the commit message and the list of changed files for your edits in the work "
+              "folder in the thread, and wait for an approver's Approve; only then are they committed and pushed. "
+              "The diff is not posted: never paste it or file contents in your reply either; say what the change "
+              "does in a few plain lines.", {"message": str})
         async def propose_push(args: dict) -> dict:
             told = push(str(args["message"]))
             return {"content": [{"type": "text", "text": told}]}

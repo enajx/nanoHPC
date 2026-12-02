@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/python-tests.yml
       - src/**
+      - scripts/**
       - tests/**
       - examples/**
       - pyproject.toml
@@ -15,6 +16,7 @@ on:
     paths:
       - .github/workflows/python-tests.yml
       - src/**
+      - scripts/**
       - tests/**
       - examples/**
       - pyproject.toml
@@ -40,4 +42,4 @@ jobs:
           tests.test_config tests.test_render tests.test_deploy
           tests.test_machine_status tests.test_monitor_snapshot
           tests.test_slurm_change_check tests.test_backup_alert_weekly
-          tests.test_cluster_cancel tests.test_website_build
+          tests.test_cluster_cancel tests.test_website_build tests.test_version_updates

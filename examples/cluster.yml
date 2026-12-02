@@ -137,7 +137,7 @@ alerts:
 # agent:
 #   enabled: true
 #   channel: C0123ABC             # the channel's ID
-#   approvers:                    # Slack users whose Approve counts
+#   approvers:                    # Slack users whose Approve counts (default: cluster.admins, with their slack_id)
 #     - {name: alice, slack_id: U0123ABC}
 #   daily_usd: 1                  # for everyone together
 #   request_usd: 1
