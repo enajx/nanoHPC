@@ -336,6 +336,12 @@
   tags: [node]
   roles: [node_metrics, machine_metrics]
 
+- name: Weekly service restarts on the new machine
+  hosts: only_node
+  become: true
+  tags: [node]
+  roles: [service_restarts]
+
 - name: User-process check on the new machine
   hosts: only_node
   become: true

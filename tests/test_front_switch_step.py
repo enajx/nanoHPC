@@ -104,7 +104,12 @@ class StepTest(unittest.TestCase):
         result = self.step("take", "--from", "front", "--peer", f"127.0.0.1:{self.port}", "--since", "1700000000")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [call for call in self.recorded() if not call.startswith("id ")]
-        self.assertEqual(calls[0], "fence-run --release")
+        # A failed state of the Slurm units is cleared before the fence is released, so the retry timer cannot
+        # start them before the copies are restored.
+        self.assertEqual(
+            calls[:3],
+            ["systemctl reset-failed slurmdbd.service", "systemctl reset-failed slurmctld.service", "fence-run --release"],
+        )
         took_over = (self.root / "var/lib/nanohpc-front-fence/took-over").read_text()
         self.assertIn("front", took_over)
         self.assertTrue(took_over.strip().endswith("since 1700000000"), took_over)

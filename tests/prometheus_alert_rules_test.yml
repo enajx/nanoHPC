@@ -6,29 +6,29 @@ rule_files:
   - ../src/nanohpc/files/prometheus-alert-rules.yml
 evaluation_interval: 30s
 tests:
-  # Health check states: a check that stays failing or warning alerts; one bad run (state kept 5 minutes) does not;
+  # Health check states: a check that stays failing or warning for 30 minutes alerts; a shorter problem does not;
   # a recovered check keeps alerting for 7 days.
   - interval: 1m
     input_series:
-      # Fails from minute 2 to 11, recovers at minute 12.
+      # Fails from minute 2 to 40, recovers at minute 41.
       - series: 'cluster_health_check_state{job="node-c1",machine="c1",check="service slurmd"}'
-        values: '0 0 2 2 2 2 2 2 2 2 2 2 0 0 0 0'
-      # One bad run: failing from minute 1 to 5 only.
+        values: '0 0 2x38 0x5'
+      # A shorter problem: failing from minute 1 to 20 only.
       - series: 'cluster_health_check_state{job="node-c1",machine="c1",check="the Slurm controller answers"}'
-        values: '0 2 2 2 2 2 0 0 0 0 0 0 0 0 0 0'
-      # Warns from minute 2 to 11, recovers at minute 12.
+        values: '0 2x19 0x25'
+      # Warns from minute 2 to 40, recovers at minute 41.
       - series: 'cluster_health_check_state{job="node",machine="front",check="disk /home"}'
-        values: '0 0 1 1 1 1 1 1 1 1 1 1 0 0 0 0'
+        values: '0 0 1x38 0x5'
       - series: 'cluster_health_check_state{job="node",machine="front",check="service munge"}'
-        values: '0x15'
+        values: '0x45'
     alert_rule_test:
-      - eval_time: 5m
-        alertname: HealthCheckFailing
-        exp_alerts: []
-      - eval_time: 8m
-        alertname: HealthCheckFailing
-        exp_alerts: []
       - eval_time: 10m
+        alertname: HealthCheckFailing
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: HealthCheckFailing
+        exp_alerts: []
+      - eval_time: 33m
         alertname: HealthCheckFailing
         exp_alerts:
           - exp_labels:
@@ -39,7 +39,7 @@ tests:
             exp_annotations:
               summary: 'The check "service slurmd" is failing on c1.'
       # It ended, but keeps firing for 7 days: Slack gets nothing new if it comes back.
-      - eval_time: 13m
+      - eval_time: 43m
         alertname: HealthCheckFailing
         exp_alerts:
           - exp_labels:
@@ -49,10 +49,10 @@ tests:
               check: service slurmd
             exp_annotations:
               summary: 'The check "service slurmd" is failing on c1.'
-      - eval_time: 8m
+      - eval_time: 31m
         alertname: HealthCheckWarning
         exp_alerts: []
-      - eval_time: 10m
+      - eval_time: 33m
         alertname: HealthCheckWarning
         exp_alerts:
           - exp_labels:
@@ -63,7 +63,7 @@ tests:
             exp_annotations:
               summary: 'The check "disk /home" has a warning on front.'
       # It ended, but keeps firing for 7 days: Slack gets nothing new if it comes back.
-      - eval_time: 13m
+      - eval_time: 43m
         alertname: HealthCheckWarning
         exp_alerts:
           - exp_labels:
@@ -73,6 +73,85 @@ tests:
               check: disk /home
             exp_annotations:
               summary: 'The check "disk /home" has a warning on front.'
+
+  # The Slurm controller does not answer (the status collector's cluster_slurm_answering) from minute 2 to 40: one
+  # alert after 30 minutes instead of the front node's health checks, which follow from it, and one when it answers
+  # again.
+  - interval: 1m
+    input_series:
+      - series: 'cluster_slurm_answering{job="node",machine="front"}'
+        values: '1 1 0x38 1x5'
+      - series: 'cluster_health_check_state{job="node",machine="front",check="the Slurm controller answers"}'
+        values: '0 0 2x38 0x5'
+      - series: 'cluster_health_check_state{job="node",machine="front",check="service slurmctld"}'
+        values: '0 0 2x38 0x5'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: SlurmControllerNotAnswering
+        exp_alerts: []
+      - eval_time: 33m
+        alertname: SlurmControllerNotAnswering
+        exp_alerts: &controller_down
+          - exp_labels:
+              severity: critical
+              job: node
+              machine: front
+            exp_annotations:
+              summary: "The Slurm controller on front has not answered for 30 minutes: jobs cannot be submitted or start. See journalctl -u slurmctld -u slurmdbd -u nanohpc-slurm-service-retry there."
+      - eval_time: 38m
+        alertname: HealthCheckFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SlurmControllerAnsweringAgain
+        exp_alerts: []
+      - eval_time: 43m
+        alertname: SlurmControllerAnsweringAgain
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              job: node
+              machine: front
+            exp_annotations:
+              summary: "The Slurm controller on front is answering again."
+      - eval_time: 43m
+        alertname: SlurmControllerNotAnswering
+        exp_alerts: *controller_down
+
+  # status.json not written from minute 6 to 40 (the collector fails): one alert once it is 30 minutes old, instead
+  # of the collector's own health checks, and one when it is written again.
+  - interval: 1m
+    input_series:
+      - series: 'cluster_status_timestamp_seconds{job="node",machine="front"}'
+        values: '0+60x5 300x34 2460+60x5'
+      - series: 'cluster_health_check_state{job="node",machine="front",check="the status snapshot is fresh (under 2 minutes old)"}'
+        values: '0x6 2x34 0x5'
+      - series: 'cluster_health_check_state{job="node",machine="front",check="the status collector''s last run worked"}'
+        values: '0x6 2x34 0x5'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: StatusSnapshotOld
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: StatusSnapshotOld
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              machine: front
+            exp_annotations:
+              summary: "The status snapshot (status.json) on front has not been updated for 30 minutes. See journalctl -u nanohpc-monitor-snapshot there."
+      - eval_time: 39m
+        alertname: HealthCheckFailing
+        exp_alerts: []
+      - eval_time: 43m
+        alertname: StatusSnapshotUpdatedAgain
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              job: node
+              machine: front
+            exp_annotations:
+              summary: "The status snapshot (status.json) on front is updated again."
 
   # Health checks not running: the textfile keeps its last finish time when the checks stop running. The alert
   # waits 10 minutes, so a machine back from a long outage, whose old file is read until its health checks run
@@ -228,9 +307,9 @@ tests:
   - interval: 1m
     input_series:
       - series: 'cluster_health_check_state{job="node",machine="front",check="the last successful /home backup is less than 26 hours old"}'
-        values: '1x20'
+        values: '1x40'
     alert_rule_test:
-      - eval_time: 15m
+      - eval_time: 35m
         alertname: HealthCheckWarning
         exp_alerts: []
 
@@ -315,11 +394,11 @@ tests:
   # Once it has worked for 7 days the alert ends, and the next failure is a new alert.
   - interval: 1m
     input_series:
-      # Failing at minutes 0-10 and 2892-2902, working from 2903 to 13103, failing again from 13104.
+      # Failing at minutes 0-40 and 2922-2932, working from 2933 to 13133, failing again from 13134.
       - series: 'cluster_health_check_state{job="node-c5",machine="c5",check="service slurmd"}'
-        values: '2x10 0x2880 2x10 0x10200 2x10'
+        values: '2x40 0x2880 2x10 0x10200 2x40'
     alert_rule_test:
-      - eval_time: 9m
+      - eval_time: 35m
         alertname: HealthCheckFailing
         exp_alerts: &c5_failing
           - exp_labels:
@@ -332,7 +411,7 @@ tests:
       - eval_time: 2000m
         alertname: HealthCheckFailing
         exp_alerts: *c5_failing
-      - eval_time: 2897m
+      - eval_time: 2927m
         alertname: HealthCheckFailing
         exp_alerts: *c5_failing
       - eval_time: 12000m
@@ -341,7 +420,7 @@ tests:
       - eval_time: 13050m
         alertname: HealthCheckFailing
         exp_alerts: []
-      - eval_time: 13114m
+      - eval_time: 13170m
         alertname: HealthCheckFailing
         exp_alerts: *c5_failing
 
@@ -349,21 +428,21 @@ tests:
   - interval: 1m
     input_series:
       - series: 'cluster_health_check_state{job="node-c6",machine="c6",check="service slurmd"}'
-        values: '2x15'
+        values: '2x40'
       - series: 'cluster_health_check_state{job="node-c8",machine="c8",check="service slurmd"}'
-        values: '2x15'
+        values: '2x40'
       - series: 'up{job="node-c7",machine="c7"}'
-        values: '0x15'
+        values: '0x40'
       - series: 'up{job="node",machine="front"}'
-        values: '1x15'
+        values: '1x40'
       - series: 'cluster_node_maintenance{job="node",machine="front",node="c6"}'
-        values: '1x15'
+        values: '1x40'
       - series: 'cluster_node_maintenance{job="node",machine="front",node="c7"}'
-        values: '1x15'
+        values: '1x40'
       - series: 'cluster_node_maintenance{job="node",machine="front",node="c8"}'
-        values: '0x15'
+        values: '0x40'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 35m
         alertname: HealthCheckFailing
         exp_alerts:
           - exp_labels:
@@ -373,7 +452,7 @@ tests:
               check: service slurmd
             exp_annotations:
               summary: 'The check "service slurmd" is failing on c8.'
-      - eval_time: 10m
+      - eval_time: 35m
         alertname: MachineMetricsMissing
         exp_alerts: []
 
@@ -382,18 +461,18 @@ tests:
   - interval: 1m
     input_series:
       - series: 'cluster_health_check_state{job="node",machine="front",check="metrics arrive from every machine"}'
-        values: '1x15'
+        values: '1x40'
       - series: 'cluster_health_machine_check_state{job="node",machine="front",check="metrics arrive from every machine",about="c10"}'
-        values: '1x15'
+        values: '1x40'
       - series: 'cluster_health_machine_check_state{job="node",machine="front",check="metrics arrive from every machine",about="c11"}'
-        values: '1x15'
+        values: '1x40'
       - series: 'cluster_node_maintenance{job="node",machine="front",node="c11"}'
-        values: '1x15'
+        values: '1x40'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 35m
         alertname: HealthCheckWarning
         exp_alerts: []
-      - eval_time: 10m
+      - eval_time: 35m
         alertname: MachineCheckWarning
         exp_alerts:
           - exp_labels:

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Start slurmdbd and slurmctld again after they fail, on a schedule that slows down.
+
+Usage: nanohpc-slurm-service-retry --systemctl PATH --state FILE --marker FILE --sacctmgr PATH
+       --sacctmgr-timeout SECONDS --sacctmgr-pause SECONDS --unit NAME [--unit NAME ...] [--now SECONDS]
+
+Run every minute by nanohpc-slurm-service-retry.timer on the front node (roles/slurm_controller). For each unit, in
+the order given, it acts only when the unit is in the `failed` state: never when it is inactive (an admin's
+`systemctl stop`, the switch's stop step, and the stopped units on a backup front node leave it inactive). From the
+time it first saw the unit failed it tries `systemctl reset-failed` and `systemctl start` once a minute for the
+first hour, then once an hour up to 24 hours, then once a day up to a week, then stops trying and says so once.
+Each try and its result go to the journal. The state FILE remembers, per unit, when it was first seen failed and
+when it was last tried; it is cleared when the unit is active or inactive again. An admin stops the tries with
+`systemctl reset-failed NAME` (the unit becomes inactive).
+
+While the front-node fence marker (nanohpc-front-fence) exists it tries nothing and forgets what it remembered, so
+the fenced time does not count. Before it starts slurmctld it waits up to --sacctmgr-timeout for `sacctmgr show
+cluster` to answer (slurmdbd's start returns before it listens; a slurmctld started while slurmdbd refuses
+connections can crash and stay down); without an answer slurmctld is not started and the round does not count as a
+try.
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOUR = 3600
+DAY = 86400
+WEEK = 7 * DAY
+# The timer fires once a minute but not to the second; this much early still counts as a full interval.
+SLACK = 30
+
+Record = dict[str, float | bool]
+
+
+def interval(down_for: float) -> int:
+    """Seconds between tries after the unit has been down this long."""
+    if down_for < HOUR:
+        return 60
+    if down_for < DAY:
+        return HOUR
+    return DAY
+
+
+def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run a command and keep its output; a non-zero exit is returned, not raised."""
+    return subprocess.run(command, text=True, capture_output=True, check=False)
+
+
+def active_state(systemctl: str, unit: str) -> str:
+    """The unit's ActiveState (active, inactive, failed, activating ...). Exits if systemctl cannot answer."""
+    result = run([systemctl, "show", unit, "--property=ActiveState", "--value"])
+    if result.returncode != 0:
+        sys.exit(f"systemctl show {unit} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def accounting_answers(sacctmgr: str, timeout: float, pause: float) -> bool:
+    """Whether `sacctmgr show cluster` answers within the timeout, calling it again after each pause."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if run([sacctmgr, "show", "cluster"]).returncode == 0:
+            return True
+        if time.monotonic() + pause > deadline:
+            return False
+        time.sleep(pause)
+
+
+def due(record: Record, unit: str, now: float) -> bool:
+    """Whether a try is due now; after a week it says once that it stopped trying."""
+    down_for = now - float(record["down_since"])
+    if down_for >= WEEK:
+        if not record.get("gave_up"):
+            print(f"{unit}: failed for a week, stopped trying. Start it by hand.", flush=True)
+            record["gave_up"] = True
+        return False
+    last_try = record.get("last_try")
+    return last_try is None or now - float(last_try) >= interval(down_for) - SLACK
+
+
+def start(systemctl: str, unit: str, record: Record, now: float) -> None:
+    """Record the try, then reset the failed state and start the unit, printing the result."""
+    record["last_try"] = now
+    print(f"{unit}: failed {int((now - float(record['down_since'])) // 60)} min ago, trying to start it", flush=True)
+    run([systemctl, "reset-failed", unit])
+    started = run([systemctl, "start", unit])
+    if started.returncode == 0:
+        print(f"{unit}: started", flush=True)
+    else:
+        print(f"{unit}: start failed: {(started.stderr or started.stdout).strip()}", flush=True)
+
+
+def main() -> None:
+    """Check each unit once and save what is remembered."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--systemctl", required=True)
+    parser.add_argument("--state", type=Path, required=True, help="JSON file: per unit, first seen failed and last try")
+    parser.add_argument("--marker", type=Path, required=True, help="the front-node fence marker (nanohpc-front-fence)")
+    parser.add_argument("--sacctmgr", required=True)
+    parser.add_argument("--sacctmgr-timeout", type=float, required=True, help="seconds to wait for slurmdbd to answer")
+    parser.add_argument("--sacctmgr-pause", type=float, required=True, help="seconds between sacctmgr calls")
+    parser.add_argument("--unit", action="append", required=True, help="a unit to retry, in this order")
+    parser.add_argument("--now", type=float, help="seconds since 1970 (for tests); the clock without it")
+    arguments = parser.parse_args()
+    now = time.time() if arguments.now is None else arguments.now
+
+    state = json.loads(arguments.state.read_text()) if arguments.state.exists() else {"fenced": False, "units": {}}
+    records: dict[str, Record] = state["units"]
+    if arguments.marker.exists():
+        if not state["fenced"]:
+            print(f"fenced ({arguments.marker}): not starting {', '.join(arguments.unit)}", flush=True)
+        state = {"fenced": True, "units": {}}
+    else:
+        state["fenced"] = False
+        for unit in arguments.unit:
+            unit_state = active_state(arguments.systemctl, unit)
+            if unit_state == "failed":
+                record = records.setdefault(unit, {"down_since": now})
+                if not due(record, unit, now):
+                    continue
+                if unit == "slurmctld.service" and not accounting_answers(
+                    arguments.sacctmgr, arguments.sacctmgr_timeout, arguments.sacctmgr_pause
+                ):
+                    print(f"{unit}: not started: slurmdbd does not answer (sacctmgr show cluster)", flush=True)
+                    continue
+                start(arguments.systemctl, unit, record, now)
+            elif unit_state in ("active", "inactive"):
+                records.pop(unit, None)
+            # activating, deactivating, reloading: leave the record as it is and check again next minute.
+
+    temporary = arguments.state.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, indent=1) + "\n")
+    temporary.replace(arguments.state)
+
+
+if __name__ == "__main__":
+    main()

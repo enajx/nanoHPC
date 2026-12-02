@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Restart the services still running an old program, so installed security updates take effect.
+
+Usage: nanohpc-service-restarts --textfile DIR --needrestart PATH --systemctl PATH --sshd PATH --scontrol PATH
+       --sacctmgr PATH --sacctmgr-timeout SECONDS --sacctmgr-pause SECONDS --skip PATTERN [--skip PATTERN ...]
+
+Run weekly by nanohpc-service-restarts.timer on every machine. It never reboots. It asks needrestart which services
+run deleted programs or libraries and restarts them one at a time, leaving out the --skip patterns, names that are
+not service units (systemd itself), one-shot services that are running right now (a restart would start their work
+again), SSH when `sshd -t` fails, and slurmctld while a partition is not UP (a slurmctld restart sets every partition
+UP from slurm.conf). mariadb, slurmdbd and slurmctld come last, in that order. Before slurmctld is restarted, the
+command runs `sacctmgr show cluster` until it succeeds (waiting --sacctmgr-pause seconds between tries, for up to
+--sacctmgr-timeout seconds), so slurmctld never starts while slurmdbd does not answer; if it never answers,
+slurmctld is not restarted and counts as failed. It writes service-restarts.prom in --textfile for node_exporter
+(the front node's Sunday report reads it from Prometheus) and exits 1 when any restart failed.
+"""
+
+import argparse
+import fnmatch
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Restarted last, in this order: a slurmctld started while slurmdbd refuses connections can crash and stay down.
+LAST = ["mariadb.service", "slurmdbd.service", "slurmctld.service"]
+
+
+def stale_services(needrestart_output: str) -> list[str]:
+    """The services `needrestart -b` names, in its order."""
+    prefix = "NEEDRESTART-SVC:"
+    return [line[len(prefix) :].strip() for line in needrestart_output.splitlines() if line.startswith(prefix)]
+
+
+def restart_order(services: list[str]) -> list[str]:
+    """The services with mariadb, slurmdbd and slurmctld moved to the end, in that order; the rest keep their order."""
+    return [service for service in services if service not in LAST] + [name for name in LAST if name in services]
+
+
+def skipped(service: str, patterns: list[str]) -> bool:
+    """Whether the service matches one of the shell patterns."""
+    return any(fnmatch.fnmatchcase(service, pattern) for pattern in patterns)
+
+
+def paused_partitions(scontrol_output: str) -> list[str]:
+    """Partitions whose State is not UP, from `scontrol show partition -o`."""
+    paused = []
+    for line in scontrol_output.splitlines():
+        fields = dict(field.split("=", 1) for field in line.split() if "=" in field)
+        if "PartitionName" in fields and fields.get("State") != "UP":
+            paused.append(fields["PartitionName"])
+    return paused
+
+
+def metrics(restarted: int, failed: list[str], now: datetime) -> str:
+    """The node_exporter text for this run."""
+    lines = [
+        "# HELP cluster_service_restarts_last_run_seconds When the weekly service restart last ran.",
+        "# TYPE cluster_service_restarts_last_run_seconds gauge",
+        f"cluster_service_restarts_last_run_seconds {int(now.timestamp())}",
+        "# HELP cluster_service_restarts_restarted Services restarted in the last weekly run.",
+        "# TYPE cluster_service_restarts_restarted gauge",
+        f"cluster_service_restarts_restarted {restarted}",
+        "# HELP cluster_service_restarts_failed A service the last weekly run could not restart.",
+        "# TYPE cluster_service_restarts_failed gauge",
+    ]
+    lines += [f'cluster_service_restarts_failed{{service="{service}"}} 1' for service in failed]
+    return "\n".join(lines) + "\n"
+
+
+def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run a command and keep its output; a non-zero exit is returned, not raised."""
+    return subprocess.run(command, text=True, capture_output=True, check=False)
+
+
+def slurmdbd_answers(sacctmgr: str, timeout: float, pause: float) -> bool:
+    """Run `sacctmgr show cluster` until it exits 0; False if it still fails after `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if run([sacctmgr, "show", "cluster"]).returncode == 0:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(pause)
+
+
+def main() -> None:
+    """Restart what is safe to restart, record the result, and exit 1 on any failure."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--textfile", type=Path, required=True, help="node_exporter's textfile folder")
+    parser.add_argument("--needrestart", required=True)
+    parser.add_argument("--systemctl", required=True)
+    parser.add_argument("--sshd", required=True)
+    parser.add_argument("--scontrol", required=True)
+    parser.add_argument("--sacctmgr", required=True)
+    parser.add_argument("--sacctmgr-timeout", type=float, required=True, help="seconds to wait for slurmdbd to answer")
+    parser.add_argument("--sacctmgr-pause", type=float, required=True, help="seconds between sacctmgr tries")
+    parser.add_argument("--skip", action="append", required=True, help="a shell pattern of services never restarted")
+    arguments = parser.parse_args()
+
+    found = run([arguments.needrestart, "-b"])
+    if found.returncode != 0:
+        sys.exit(f"needrestart failed: {found.stderr.strip()}")
+    restarted: list[str] = []
+    failed: list[str] = []
+    for service in restart_order(stale_services(found.stdout)):
+        # needrestart can also name systemd itself (systemd-manager), which only a reboot or reexec refreshes.
+        if not service.endswith(".service"):
+            print(f"left alone (not a service unit): {service}")
+            continue
+        if skipped(service, arguments.skip):
+            print(f"left alone (skip list): {service}")
+            continue
+        kind = run([arguments.systemctl, "show", service, "--property=Type", "--value"]).stdout.strip()
+        if kind == "oneshot":
+            print(f"left alone (one-shot, running now): {service}")
+            continue
+        if service in ("ssh.service", "sshd.service") and run([arguments.sshd, "-t"]).returncode != 0:
+            print(f"FAILED: {service} not restarted: sshd -t fails")
+            failed.append(service)
+            continue
+        if service == "slurmctld.service":
+            paused = paused_partitions(run([arguments.scontrol, "show", "partition", "-o"]).stdout)
+            if paused:
+                print(f"left alone (partitions not UP: {', '.join(paused)}): {service}")
+                continue
+            if not slurmdbd_answers(arguments.sacctmgr, arguments.sacctmgr_timeout, arguments.sacctmgr_pause):
+                print(
+                    f"FAILED: {service} not restarted: slurmdbd did not answer `sacctmgr show cluster` "
+                    f"within {arguments.sacctmgr_timeout:g} s"
+                )
+                failed.append(service)
+                continue
+        result = run([arguments.systemctl, "restart", service])
+        if result.returncode == 0:
+            print(f"restarted: {service}")
+            restarted.append(service)
+        else:
+            print(f"FAILED: {service}: {result.stderr.strip()}")
+            failed.append(service)
+
+    target = arguments.textfile / "service-restarts.prom"
+    temporary = target.with_name("." + target.name + ".tmp")
+    temporary.write_text(metrics(len(restarted), failed, datetime.now(timezone.utc)))  # noqa: UP017 (Python 3.10)
+    temporary.chmod(0o644)
+    temporary.replace(target)
+    print(f"{len(restarted)} restarted, {len(failed)} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

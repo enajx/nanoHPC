@@ -14,6 +14,7 @@ front_backup_units:
   - nanohpc-job-end-notify.timer
   - nanohpc-user-check-notify.timer
   - nanohpc-backup-alert-weekly.timer
+  - nanohpc-restart-report.timer
   - nanohpc-website-certificate.timer
   - nanohpc-login-copy.timer
   - nginx.service

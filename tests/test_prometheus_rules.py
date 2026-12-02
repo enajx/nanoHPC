@@ -32,6 +32,10 @@ EXPECTED_ALERTS = {
     "AutoDeployFailed": "critical",
     "MachineBackOnline": "info",
     "HomeLinkSlow": "warning",
+    "SlurmControllerNotAnswering": "critical",
+    "SlurmControllerAnsweringAgain": "info",
+    "StatusSnapshotOld": "critical",
+    "StatusSnapshotUpdatedAgain": "info",
 }
 EXPECTED = [
     "cluster_daily_cpu_busy_ratio",
@@ -153,6 +157,12 @@ class AlertRulesTests(unittest.TestCase):
                     else "cluster_machine_maintenance"
                 )
                 self.assertIn(f"unless on(machine) {window}", rule["expr"], rule["alert"])
+
+    def test_needs_attention_waits_30_minutes(self) -> None:
+        """A failing or warning check is posted only after 30 minutes, so a service restart posts nothing."""
+        rules = {rule.get("alert"): rule for rule in yaml.safe_load(ALERT_RULES.read_text())["groups"][0]["rules"]}
+        for name in ("HealthCheckFailing", "HealthCheckWarning", "MachineCheckWarning", "SlurmControllerNotAnswering"):
+            self.assertEqual(rules[name].get("for"), "30m", name)
 
     def test_health_checks_not_running_waits_for_the_first_run_after_boot(self) -> None:
         """A machine back from a long outage shows its old health file until its checks run, 2 minutes after boot."""

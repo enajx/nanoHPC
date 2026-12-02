@@ -7,7 +7,8 @@ Agreed 2026-10-05. Two kinds of findings:
   program: the job keeps running); an admin's is only reported. --allow USER:PROGRAM permits one. A
   stopped tunnel stays published for --keep-minutes.
 - Lasting findings are only reported, and stay published while they last: processes outside a Slurm
-  job on a compute machine (not the user manager that root starts there for a moment), ports opened
+  job on a compute machine (not the user manager that root starts there for a moment, nor the nightly
+  scratch cleanup that root's nanohpc-scratch-cleanup.service runs as each user), ports opened
   by users, crontabs, at jobs, lingering, and user unit files, a VS Code server on the front node,
   and a system disk at or above --disk-percent (with the largest users
   of /tmp and /var/tmp). Admins are left out, except for a VS Code server on the front node.
@@ -169,6 +170,8 @@ def processes(root: Path) -> list[dict]:
                     "job": job.group(1) if job else "",
                     "ports": ports,
                     "manager": transient_manager,
+                    "cleanup": re.search(r"^0::/system\.slice/nanohpc-scratch-cleanup\.service$", cgroup, re.M)
+                    is not None,
                 }
             )
     return found
@@ -345,6 +348,11 @@ def main() -> None:
         # On a compute machine only root starts a user manager: Slurm's `su - <user>` for --export=ALL,VAR=value
         # or --get-user-env (2026-10-07), or an admin. It stops about 10 s later; lingering is reported on its own.
         if args.role == "compute" and process["manager"]:
+            continue
+        # The nightly scratch cleanup (nanohpc-scratch-cleanup.service, root's timer) runs scratch-cleanup and
+        # scratch-job-cleanup as each user with runuser; runuser's PAM has no pam_systemd, so they stay in the unit's
+        # cgroup, which users cannot join. The same script in any other cgroup is still reported.
+        if process["cleanup"]:
             continue
         if process["ports"]:
             ports.setdefault(user, {}).setdefault(display_command(process), set()).update(process["ports"])

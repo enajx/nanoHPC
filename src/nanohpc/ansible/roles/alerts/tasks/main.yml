@@ -344,6 +344,86 @@
     daemon_reload: "{{ job_end_notify_units.changed }}"
   when: nanohpc.mode | default('slurm') == 'slurm' and not (ansible_check_mode and job_end_notify_units is changed)
 
+# The Sunday report on the weekly service restart (roles/service_restarts): every Sunday at 04:00, one private
+# Slack message to each admin with a slack_id, also when all is fine. A report that fails sends them a short
+# failure message instead (OnFailure=). Off without Slack, a bot token, or an admin with a slack_id.
+- name: Name the admins who get the Sunday restart report
+  ansible.builtin.set_fact:
+    restart_report_to: >-
+      {{ nanohpc.users | selectattr('name', 'in', nanohpc.admins | default([])) | selectattr('slack_id', 'defined')
+         | map(attribute='slack_id') | list }}
+    restart_report_on: >-
+      {{ nanohpc.mode | default('slurm') == 'slurm' and nanohpc.alerts.slack
+         and nanohpc_secrets.slack_bot_token | default(None) is not none
+         and (nanohpc.users | selectattr('name', 'in', nanohpc.admins | default([])) | selectattr('slack_id', 'defined') | list | length) > 0 }}
+  when: nanohpc.mode | default('slurm') == 'slurm'
+
+- name: Install the Sunday restart report
+  ansible.builtin.copy:
+    src: "{{ nanohpc.package_files }}/nanohpc-restart-report"
+    dest: /usr/local/bin/nanohpc-restart-report
+    owner: root
+    group: root
+    mode: "0755"
+  when: nanohpc.mode | default('slurm') == 'slurm'
+
+- name: Install the Sunday restart report's services and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {% if item.endswith('.timer') %}
+      [Unit]
+      Description=Send the admins the weekly service restart report on Sunday at 04:00 (nanoHPC)
+
+      [Timer]
+      OnCalendar=Sun *-*-* 04:00:00
+
+      [Install]
+      WantedBy=timers.target
+      {% else %}
+      [Unit]
+      Description={{ 'Tell the admins that the Sunday service restart report failed' if 'failed' in item else 'Send the admins how the weekly service restart went' }} (nanoHPC)
+      After=network-online.target nanohpc-prometheus.service
+      Wants=network-online.target
+      {% if 'failed' not in item %}
+      OnFailure=nanohpc-restart-report-failed.service
+      {% endif %}
+
+      [Service]
+      Type=oneshot
+      User=cluster-alertmanager
+      Group=cluster-alertmanager
+      # Reads the journals of nanohpc-service-restarts and nanohpc-slurm-service-retry.
+      SupplementaryGroups=systemd-journal
+      ExecStart=/usr/local/bin/nanohpc-restart-report --cluster {{ nanohpc.cluster_name | quote }} --front {{ inventory_hostname }} --bot-token-file /etc/nanohpc/alertmanager/slack-bot-token --slack-api https://slack.com/api{% for slack_id in restart_report_to %} --to {{ slack_id }}{% endfor %}{% if 'failed' in item %} --failed{% else %} --since 03:00 --now now --journalctl /usr/bin/journalctl --systemctl /usr/bin/systemctl --prometheus http://127.0.0.1:9090{% endif %}
+      TimeoutStartSec=2min
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      PrivateDevices=true
+      ProtectKernelTunables=true
+      ProtectKernelModules=true
+      ProtectControlGroups=true
+      CapabilityBoundingSet=
+      RestrictSUIDSGID=true
+      MemoryMax=128M
+      {% endif %}
+  loop: [nanohpc-restart-report.service, nanohpc-restart-report-failed.service, nanohpc-restart-report.timer]
+  register: restart_report_units
+  when: nanohpc.mode | default('slurm') == 'slurm'
+
+- name: Run the Sunday restart report timer
+  ansible.builtin.systemd_service:
+    name: nanohpc-restart-report.timer
+    enabled: "{{ restart_report_on }}"
+    state: "{{ 'started' if restart_report_on else 'stopped' }}"
+    daemon_reload: "{{ restart_report_units.changed }}"
+  when: nanohpc.mode | default('slurm') == 'slurm' and not (ansible_check_mode and restart_report_units is changed)
+
 # The user check publishes findings as Prometheus metrics. This timer sends
 # channel notices through the existing Slack webhook and optional private
 # messages through a bot token. It is off in monitor
