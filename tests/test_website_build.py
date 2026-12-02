@@ -93,6 +93,7 @@ class WebsiteBuildTest(unittest.TestCase):
             "priority_rule",
             "resubmit_rule",
             "login_note",
+            "tailscale_note",
         }
         for name in ("docs.md", "policy.md"):
             used = set(re.findall(r"\{\{(\w+)\}\}", (BUILT / name).read_text(encoding="utf-8")))

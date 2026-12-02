@@ -54,6 +54,7 @@ TOP_FIELDS = (
     "faq",
     "agent",
     "crowdsec",
+    "tailscale",
 )
 
 POLICY_DEFAULTS: dict[str, Any] = {
@@ -107,7 +108,12 @@ AGENT_DEFAULTS: dict[str, Any] = {
 SLACK_CHANNEL = re.compile(r"C[A-Z0-9]{2,}")
 SLACK_MEMBER = re.compile(r"[UW][A-Z0-9]{2,}")
 # CrowdSec (both modes): off unless turned on; the cluster's machines and these networks are never blocked.
-CROWDSEC_DEFAULTS: dict[str, Any] = {"enabled": False, "never_block": []}
+# community_list: each machine registers itself (no account) and pulls CrowdSec's community list, sharing nothing.
+CROWDSEC_DEFAULTS: dict[str, Any] = {"enabled": False, "never_block": [], "community_list": False}
+# Tailscale (both modes): off unless turned on; every machine joins the tailnet with this tag, using the auth key
+# NANOHPC_TAILSCALE_AUTH_KEY in .env. login_address (Slurm mode): the front node's Tailscale name for the user guide.
+TAILSCALE_DEFAULTS: dict[str, Any] = {"enabled": False, "tag": "tag:cluster", "login_address": None}
+TAILSCALE_TAG = re.compile(r"tag:[A-Za-z][A-Za-z0-9-]*")
 AUTO_DEPLOY_DEFAULTS: dict[str, Any] = {
     "enabled": False,
     "repository": None,
@@ -469,7 +475,9 @@ def check_monitor_machines(checker: Checker, value: Any) -> dict[str, dict[str, 
 
 def check_monitor_config(checker: Checker, raw: Mapping[str, Any]) -> dict[str, Any]:
     """Validate the monitoring-only configuration and fill shared website and alert defaults."""
-    top = checker.mapping(raw, "", ("cluster", "machines", "users"), ("alerts", "agent", "nanohpc_version", "crowdsec"))
+    top = checker.mapping(
+        raw, "", ("cluster", "machines", "users"), ("alerts", "agent", "nanohpc_version", "crowdsec", "tailscale")
+    )
     if top is None:
         return {}
     users = check_monitor_users(checker, top.get("users"))
@@ -499,6 +507,7 @@ def check_monitor_config(checker: Checker, raw: Mapping[str, Any]) -> dict[str, 
         "agent": agent,
         "nanohpc_version": version,
         "crowdsec": check_crowdsec(checker, top.get("crowdsec")),
+        "tailscale": check_tailscale(checker, top.get("tailscale")),
     }
 
 
@@ -1060,6 +1069,7 @@ def check_config(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "agent": check_agent(checker, top.get("agent"), "slurm", cluster_admins(top.get("cluster"), users)),
         "faq": check_faq(checker, top.get("faq")),
         "crowdsec": check_crowdsec(checker, top.get("crowdsec")),
+        "tailscale": check_tailscale(checker, top.get("tailscale")),
     }
     check_capacity(checker, machines, partitions, config["policy"])
     home = config["home"]
@@ -1193,9 +1203,11 @@ def check_faq(checker: Checker, value: Any) -> list[dict[str, Any]]:
 
 
 def check_crowdsec(checker: Checker, value: Any) -> dict[str, Any]:
-    """Check the optional CrowdSec section: on or off, and the networks (or single addresses) never blocked."""
+    """Check the optional CrowdSec section: on or off, the networks (or single addresses) never blocked, and the
+    community list."""
     crowdsec = with_defaults(checker, value, "crowdsec", CROWDSEC_DEFAULTS)
     checker.boolean(crowdsec["enabled"], "crowdsec.enabled")
+    checker.boolean(crowdsec["community_list"], "crowdsec.community_list")
     networks = crowdsec["never_block"]
     if not isinstance(networks, list):
         checker.fail("crowdsec.never_block", "must be a list of networks, such as [192.0.2.0/24]")
@@ -1204,6 +1216,19 @@ def check_crowdsec(checker: Checker, value: Any) -> dict[str, Any]:
         if not isinstance(network, str) or not is_network(network):
             checker.fail(f"crowdsec.never_block[{index}]", "must be a network or address, such as 192.0.2.0/24")
     return crowdsec
+
+
+def check_tailscale(checker: Checker, value: Any) -> dict[str, Any]:
+    """Check the optional Tailscale section: on or off, the tag machines join with, and the front node's Tailscale
+    name for the user guide."""
+    tailscale = with_defaults(checker, value, "tailscale", TAILSCALE_DEFAULTS)
+    checker.boolean(tailscale["enabled"], "tailscale.enabled")
+    checker.matches(tailscale["tag"], TAILSCALE_TAG, "tailscale.tag", "a Tailscale tag such as tag:cluster")
+    if tailscale["login_address"] is not None:
+        checker.matches(
+            tailscale["login_address"], DNS_NAME, "tailscale.login_address", "a host name such as front.example.ts.net"
+        )
+    return tailscale
 
 
 def cluster_admins(cluster: Any, users: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1358,14 +1383,19 @@ def secrets(config: dict[str, Any], folder: Path) -> list[str]:
     deploy_secret = env.get("NANOHPC_DEPLOY_WEBHOOK_SECRET")
     app_token = env.get("NANOHPC_SLACK_APP_TOKEN")
     anthropic_key = env.get("NANOHPC_ANTHROPIC_API_KEY")
+    # Needed only to join machines that are not in the tailnet yet; a deploy that needs it and lacks it fails there.
+    tailscale_key = env.get("NANOHPC_TAILSCALE_AUTH_KEY")
     config["secrets"] = {
         "slack_webhook": webhook,
         "slack_bot_token": bot_token,
         "deploy_webhook": deploy_secret,
         "slack_app_token": app_token,
         "anthropic_api_key": anthropic_key,
+        "tailscale_auth_key": tailscale_key,
     }
     errors = []
+    if tailscale_key is not None and not re.fullmatch(r"tskey-auth-[A-Za-z0-9-]+", tailscale_key):
+        errors.append("NANOHPC_TAILSCALE_AUTH_KEY in .env must be a Tailscale auth key starting tskey-auth-")
     if config["agent"]["enabled"] is True:
         for key, value in (
             ("NANOHPC_SLACK_BOT_TOKEN", bot_token),

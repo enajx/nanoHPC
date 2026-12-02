@@ -1,6 +1,8 @@
 # CrowdSec's detection (cluster.yml crowdsec.enabled). It only reads the SSH log; the blocking is tasks/blocking.yml.
-# Nothing goes to CrowdSec's central service: the machine is never registered there and has no online client, so
-# it gets no community list either.
+# By default nothing goes to CrowdSec's central service: the machine is not registered there and has no online
+# client, so it gets no community list either. With crowdsec.community_list the machine registers itself (a random
+# name and password, no account or email) and pulls the community list, with sharing, usage statistics, the
+# console's sharing and other lists off: CrowdSec then gets only the registration and the list downloads.
 
 - name: Require the SSH log CrowdSec reads
   ansible.builtin.stat:
@@ -105,28 +107,66 @@
   ansible.builtin.set_fact:
     crowdsec_pending: "{{ ansible_check_mode and (crowdsec_new_in_dry_run or crowdsec_download is changed or crowdsec_install is changed or crowdsec_ports is changed) }}"
 
-- name: Turn the online client off
+# The package's online client, nanoHPC's "off" line, or nanoHPC's community list settings: whichever is there
+# becomes the one crowdsec.community_list asks for.
+- name: Set the online client (off, or the community list without sharing)
   ansible.builtin.replace:
     path: /etc/crowdsec/config.yaml
-    regexp: '^    online_client: # Central API credentials \(to push signals and receive bad IPs\)\n      credentials_path: /etc/crowdsec/online_api_credentials.yaml\n'
-    replace: "    # online_client: off (nanoHPC: nothing is sent to or fetched from CrowdSec's central service)\n"
+    regexp: "^({{ crowdsec_online_texts | reject('equalto', wanted) | map('regex_escape') | join('|') }})"
+    replace: "{{ wanted }}"
+  vars:
+    wanted: "{{ crowdsec_online_community if nanohpc.crowdsec.community_list else crowdsec_online_off }}"
+  notify: Restart CrowdSec
+  when: not crowdsec_pending
+
+- name: Share nothing with CrowdSec's console either
+  ansible.builtin.copy:
+    content: |
+      # Managed by nanoHPC (roles/crowdsec): nothing is shared.
+      share_manual_decisions: false
+      share_custom: false
+      share_tainted: false
+      share_context: false
+    dest: /etc/crowdsec/console.yaml
+    owner: root
+    group: root
+    mode: "0644"
   notify: Restart CrowdSec
   when: not crowdsec_pending
 
 # The setting's text could change in a new CrowdSec version; then the step above changes nothing, so check.
 - name: Read CrowdSec's settings
-  ansible.builtin.command: grep -nE '^\s+online_client:' /etc/crowdsec/config.yaml
-  register: crowdsec_online_client
-  changed_when: false
-  failed_when: crowdsec_online_client.rc > 1
-  check_mode: false
+  ansible.builtin.slurp:
+    path: /etc/crowdsec/config.yaml
+  register: crowdsec_config_file
   when: not ansible_check_mode
 
-- name: Require the online client off
+- name: Require the online client asked for
   ansible.builtin.assert:
-    that: crowdsec_online_client.rc == 1
-    fail_msg: "/etc/crowdsec/config.yaml still has an online client: {{ crowdsec_online_client.stdout }}"
+    that: >-
+      (crowdsec_online_community in text and online | length == 1)
+      if nanohpc.crowdsec.community_list else (online | length == 0)
+    fail_msg: >-
+      /etc/crowdsec/config.yaml does not have the online client crowdsec.community_list asks for
+      ({{ 'the community list without sharing' if nanohpc.crowdsec.community_list else 'none' }}): {{ online }}
+  vars:
+    text: "{{ crowdsec_config_file.content | b64decode }}"
+    online: "{{ text | regex_findall('^\\s+online_client:.*$', multiline=True) }}"
   when: not ansible_check_mode
+
+- name: Read the community list registration
+  ansible.builtin.stat:
+    path: /etc/crowdsec/online_api_credentials.yaml
+  register: crowdsec_capi_credentials
+  when: nanohpc.crowdsec.community_list
+
+# The machine registers itself: a random machine name and password, no account or email.
+- name: Register the machine for the community list
+  ansible.builtin.command: cscli capi register
+  notify: Restart CrowdSec
+  when: >-
+    nanohpc.crowdsec.community_list and not ansible_check_mode
+    and crowdsec_capi_credentials.stat.size | default(0) == 0
 
 # Its detections stay as installed; no daily hub upgrade changes them by itself.
 - name: Stop the daily hub upgrade
@@ -234,6 +274,15 @@
   check_mode: false
   when: not crowdsec_pending
 
+- name: Require the community list's registration to work
+  ansible.builtin.command: cscli capi status
+  register: crowdsec_capi_status
+  changed_when: false
+  until: crowdsec_capi_status.rc == 0
+  retries: 3
+  delay: 10
+  when: nanohpc.crowdsec.community_list and not ansible_check_mode
+
 - name: Read the local API's address
   ansible.builtin.command: cscli config show -oraw --key Config.API.Server.ListenURI
   register: crowdsec_listen
@@ -308,7 +357,7 @@
 
       [Service]
       Type=oneshot
-      ExecStart=/usr/local/bin/cluster-security-metrics --cscli /usr/bin/cscli --iptables /usr/sbin/iptables --metrics http://127.0.0.1:{{ crowdsec_metrics_port }}/metrics --state /var/lib/nanohpc-security/state.json --output /var/lib/nanohpc/metrics-textfile/security.prom
+      ExecStart=/usr/local/bin/cluster-security-metrics --cscli /usr/bin/cscli --iptables /usr/sbin/iptables --metrics http://127.0.0.1:{{ crowdsec_metrics_port }}/metrics --state /var/lib/nanohpc-security/state.json --output /var/lib/nanohpc/metrics-textfile/security.prom{{ ' --community-list' if nanohpc.crowdsec.community_list else '' }}
       StateDirectory=nanohpc-security
       TimeoutStartSec=2min
       Nice=10

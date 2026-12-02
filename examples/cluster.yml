@@ -152,6 +152,18 @@ login_limits:                   # each user's login processes together (SSH sess
 crowdsec:                       # blocks addresses that attack SSH, on every machine (SSH log and detections only)
   enabled: false                # true: install CrowdSec; nothing is sent to CrowdSec's central service
   never_block: []               # networks never blocked, besides the cluster's machines: [192.0.2.0/24, 198.51.100.7]
+  community_list: false         # true: also block CrowdSec's community list of known attackers. Each machine
+                                # registers itself (a random machine name and password, no account or email) and
+                                # downloads the list; it sends nothing about attacks here (sharing, usage statistics
+                                # and the console's sharing are off). CrowdSec sees each machine's address.
+
+# Optional: join every machine to your Tailscale network (tailnet). Machines not in it yet need a reusable,
+# pre-approved auth key with the tag, as NANOHPC_TAILSCALE_AUTH_KEY in .env (never in this file); machines already
+# in it need none. Turning it off later leaves the machines in the tailnet.
+# tailscale:
+#   enabled: true
+#   tag: tag:cluster              # the tag each machine joins with (the auth key must allow it)
+#   login_address: front.example-tailnet.ts.net   # the front node's Tailscale name, shown in the user guide
 
 user_check:
   allowed_tunnels: []           # exceptions: [{user: bob, program: cloudflared, machines: [gpu4]}]

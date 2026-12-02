@@ -342,6 +342,16 @@
   tags: [node]
   roles: [user_check]
 
+- name: Tailscale on the new machine, when tailscale.enabled is on
+  hosts: only_node
+  become: true
+  tags: [node]
+  tasks:
+    - name: Install Tailscale and join the tailnet
+      ansible.builtin.include_role:
+        name: tailscale
+      when: nanohpc.tailscale.enabled
+
 - name: CrowdSec on the new machine, or its removal when crowdsec.enabled is off
   hosts: only_node
   become: true

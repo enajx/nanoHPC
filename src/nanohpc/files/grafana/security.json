@@ -43,7 +43,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 3
       },
       "datasource": {
@@ -65,7 +65,7 @@
         "orientation": "vertical",
         "text": {
           "titleSize": 12,
-          "valueSize": 30
+          "valueSize": 28
         }
       },
       "fieldConfig": {
@@ -80,22 +80,22 @@
           "refId": "A",
           "expr": "sum(increase(cluster_security_refused_logins_total{machine=~\"$machine\"}[24h]))",
           "instant": true,
-          "legendFormat": "24 hours"
+          "legendFormat": "24h"
         },
         {
           "refId": "B",
           "expr": "sum(increase(cluster_security_refused_logins_total{machine=~\"$machine\"}[7d]))",
           "instant": true,
-          "legendFormat": "7 days"
+          "legendFormat": "7d"
         }
       ]
     },
     {
       "id": 10,
-      "title": "CrowdSec blocks",
+      "title": "Our CrowdSec blocks",
       "type": "stat",
       "gridPos": {
-        "x": 6,
+        "x": 5,
         "y": 0,
         "w": 6,
         "h": 3
@@ -119,7 +119,7 @@
         "orientation": "vertical",
         "text": {
           "titleSize": 12,
-          "valueSize": 30
+          "valueSize": 28
         }
       },
       "fieldConfig": {
@@ -147,28 +147,34 @@
           "refId": "A",
           "expr": "sum(cluster_security_blocks_24h{machine=~\"$machine\"})",
           "instant": true,
-          "legendFormat": "24 hours"
+          "legendFormat": "24h"
         },
         {
           "refId": "B",
           "expr": "sum(cluster_security_blocks_7d{machine=~\"$machine\"})",
           "instant": true,
-          "legendFormat": "7 days"
+          "legendFormat": "7d"
         },
         {
           "refId": "C",
           "expr": "sum(cluster_security_blocked{machine=~\"$machine\"})",
           "instant": true,
           "legendFormat": "now"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\",list=\"own\"}[24h]))",
+          "instant": true,
+          "legendFormat": "dropped"
         }
       ]
     },
     {
       "id": 12,
-      "title": "CrowdSec dropped (packets)",
+      "title": "Community list",
       "type": "stat",
       "gridPos": {
-        "x": 12,
+        "x": 11,
         "y": 0,
         "w": 6,
         "h": 3
@@ -192,13 +198,13 @@
         "orientation": "vertical",
         "text": {
           "titleSize": 12,
-          "valueSize": 30
+          "valueSize": 28
         }
       },
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
-          "noValue": "0",
+          "noValue": "off",
           "color": {
             "mode": "fixed",
             "fixedColor": "red"
@@ -218,15 +224,21 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\"}[24h]))",
+          "expr": "max(cluster_security_community_list{machine=~\"$machine\"})",
           "instant": true,
-          "legendFormat": "24 hours"
+          "legendFormat": "listed"
         },
         {
           "refId": "B",
-          "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\"}[7d]))",
+          "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\",list=\"community\"}[24h]))",
           "instant": true,
-          "legendFormat": "7 days"
+          "legendFormat": "dropped 24h"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(increase(cluster_security_dropped_packets_total{machine=~\"$machine\",list=\"community\"}[7d]))",
+          "instant": true,
+          "legendFormat": "dropped 7d"
         }
       ]
     },
@@ -235,9 +247,9 @@
       "title": "Numbers updated",
       "type": "stat",
       "gridPos": {
-        "x": 18,
+        "x": 17,
         "y": 0,
-        "w": 6,
+        "w": 7,
         "h": 3
       },
       "datasource": {
@@ -259,7 +271,7 @@
         "orientation": "vertical",
         "text": {
           "titleSize": 12,
-          "valueSize": 30
+          "valueSize": 28
         }
       },
       "fieldConfig": {
@@ -287,12 +299,12 @@
         "x": 0,
         "y": 3,
         "w": 24,
-        "h": 2
+        "h": 3
       },
       "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "**SSH refused**: failed logins from outside that SSH itself turned down (no valid key, or a made-up user name). **CrowdSec blocks**: attackers CrowdSec blocked for 4 hours after repeated failures. **CrowdSec dropped**: their traffic the firewall then turned away, in packets. The cluster's machines and the networks listed in cluster.yml are never counted or blocked."
+        "content": "**SSH refused**: logins SSH turned down (no valid key, or a made-up user name). **Our CrowdSec blocks**: attackers blocked for 4 hours after repeated failures here. **Community list**: known attackers from CrowdSec's shared list, blocked before they try (nothing about attacks here is sent; off unless the administrators turn it on). **Dropped**: their traffic the firewall turned away, in packets. The cluster's machines and the networks listed in cluster.yml are never counted or blocked."
       }
     },
     {
@@ -301,7 +313,7 @@
       "type": "geomap",
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 6,
         "w": 12,
         "h": 12
       },
@@ -412,7 +424,7 @@
       "type": "table",
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 6,
         "w": 12,
         "h": 12
       },
@@ -499,7 +511,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 18,
         "w": 12,
         "h": 8
       },
@@ -602,7 +614,7 @@
       "type": "table",
       "gridPos": {
         "x": 12,
-        "y": 17,
+        "y": 18,
         "w": 12,
         "h": 8
       },

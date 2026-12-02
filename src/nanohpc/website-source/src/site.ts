@@ -9,6 +9,7 @@
  *                                   // null shows a small generic mark
  *     "login_address": str,         // host name users SSH to
  *     "login_note": str             // the other front nodes (login nodes) and whether they share /home; "" if none
+ *     "tailscale_note": str         // optional; how to connect through the cluster's Tailscale network
  *     "home_quota_soft_gb": int,    // per-user /home notice threshold
  *     "home_quota_hard_gb": int,
  *     "scratch_cleanup_days": int   // staged scratch data unused this long is deleted
@@ -29,6 +30,7 @@ export type SiteSettings = {
   logo: string | null
   login_address: string
   login_note?: string
+  tailscale_note?: string
   home_quota_soft_gb: number
   home_quota_hard_gb: number
   scratch_cleanup_days: number
@@ -54,8 +56,8 @@ export type MonitorSiteSettings = {
 
 export type LoadedSiteSettings = SiteSettings | MonitorSiteSettings
 
-const settingNames = ['cluster_name', 'logo', 'login_address', 'login_note', 'home_quota_soft_gb', 'home_quota_hard_gb', 'scratch_cleanup_days', 'interactive_machine_rule', 'priority_rule', 'resubmit_rule', 'faq', 'security', 'demo']
-const requiredNames = settingNames.filter(name => name !== 'demo' && name !== 'interactive_machine_rule' && name !== 'faq' && name !== 'login_note' && name !== 'security')
+const settingNames = ['cluster_name', 'logo', 'login_address', 'login_note', 'tailscale_note', 'home_quota_soft_gb', 'home_quota_hard_gb', 'scratch_cleanup_days', 'interactive_machine_rule', 'priority_rule', 'resubmit_rule', 'faq', 'security', 'demo']
+const requiredNames = settingNames.filter(name => name !== 'demo' && name !== 'interactive_machine_rule' && name !== 'faq' && name !== 'login_note' && name !== 'tailscale_note' && name !== 'security')
 
 /** Check site.json's content against the contract above and name the first problem. */
 export function checkSiteSettings(value: unknown): LoadedSiteSettings {
@@ -90,6 +92,7 @@ export function checkSiteSettings(value: unknown): LoadedSiteSettings {
   }
   if (settings.interactive_machine_rule !== undefined && typeof settings.interactive_machine_rule !== 'string') throw new Error('site.json: interactive_machine_rule must be text')
   if (settings.login_note !== undefined && typeof settings.login_note !== 'string') throw new Error('site.json: login_note must be text')
+  if (settings.tailscale_note !== undefined && typeof settings.tailscale_note !== 'string') throw new Error('site.json: tailscale_note must be text')
   if (settings.faq !== undefined && !(Array.isArray(settings.faq) && settings.faq.every(isFaqEntry))) throw new Error('site.json: faq must be a list of {question, answer} texts')
   if (settings.demo !== undefined && typeof settings.demo !== 'boolean') throw new Error('site.json: demo must be a boolean')
   if (settings.security !== undefined && typeof settings.security !== 'boolean') throw new Error('site.json: security must be a boolean')

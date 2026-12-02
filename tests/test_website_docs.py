@@ -52,6 +52,17 @@ class WebsiteDocsTest(unittest.TestCase):
             second = self.run_script(folder)
             self.assertEqual(second.stdout.strip(), "unchanged")
 
+    def test_the_tailscale_note_is_empty_when_site_json_has_none(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "site.json").write_text(json.dumps(SITE))
+            (folder / "docs.md.template").write_text("{{login_address}}\n{{tailscale_note}}\n")
+            self.assertEqual(self.run_script(folder).returncode, 0)
+            self.assertEqual((folder / "docs.md").read_text(), "login.example.org\n\n")
+            (folder / "site.json").write_text(json.dumps({**SITE, "tailscale_note": "Use Tailscale."}))
+            self.assertEqual(self.run_script(folder).returncode, 0)
+            self.assertEqual((folder / "docs.md").read_text(), "login.example.org\nUse Tailscale.\n")
+
     def test_unknown_placeholder_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

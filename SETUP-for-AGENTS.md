@@ -60,7 +60,10 @@ For each machine the administrator names (a hostname, an address, or a host from
   hostname to reach the front node on port 80 from the internet, or `own` with the administrator's
   certificate files), an optional `logo`, and `allow` to limit it to some networks.
 - Suggest, as optional, a private network such as WireGuard or Tailscale for security and simpler
-  administrator access.
+  administrator access. `tailscale.enabled: true` joins every machine to the administrator's tailnet with
+  `tailscale.tag` (default `tag:cluster`); machines not in it yet need a reusable, pre-approved auth key with that
+  tag as `NANOHPC_TAILSCALE_AUTH_KEY` in `.env`. `tailscale.login_address` (the front node's Tailscale name) adds a
+  line on connecting through Tailscale to the user guide. The administrator invites users from Tailscale.
 - If the lab's own website should show the cluster site, `nanohpc forwarding-rules cluster.yml` prints the
   rules for their web server.
 
@@ -74,7 +77,10 @@ For each machine the administrator names (a hostname, an address, or a host from
   keep each machine's own zone.
 - `crowdsec` (optional, also in monitor mode): `enabled: true` blocks addresses that attack SSH on every machine,
   and `never_block` lists the administrator's networks that are never blocked (the machines never are). Ask for
-  the networks they log in from.
+  the networks they log in from. `community_list: true` also blocks CrowdSec's community list of known attackers:
+  each machine registers itself with CrowdSec (a random machine name and password, no account or email) and
+  downloads the list, so CrowdSec sees each machine's address; nothing about attacks here is sent. Ask before
+  turning it on.
 
 ## 7. Review and deploy
 

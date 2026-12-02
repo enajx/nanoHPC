@@ -29,6 +29,12 @@ alerts:
 # crowdsec:
 #   enabled: true
 #   never_block: [192.0.2.0/24]   # networks never blocked, besides these machines
+#   community_list: false         # true: also block CrowdSec's community list (see examples/cluster.yml)
+
+# Optional Tailscale on every machine (see examples/cluster.yml); the auth key goes in .env.
+# tailscale:
+#   enabled: true
+#   tag: tag:cluster
 
 # Optional Slack agent (see examples/cluster.yml); repository: where it pushes edits of this file.
 # agent:
