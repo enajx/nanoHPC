@@ -556,13 +556,16 @@ class Approval(unittest.TestCase):
             later()
         return told
 
-    def test_a_push_shows_the_diff_and_waits_even_when_an_approver_asked(self) -> None:
+    def test_a_push_shows_the_changed_files_not_the_diff_and_waits_even_when_an_approver_asked(self) -> None:
+        """The raw diff floods the thread: only the commit message and the changed files are shown."""
         told = self.propose(ALICE)
         self.assertIn("waits for their Approve", told)
         self.assertEqual(self.code_requests, [])
-        shown = " ".join(post["text"] for post in self.slack.posts)
-        self.assertIn("+users: [bob]", shown)
+        self.assertEqual(len(self.slack.posts), 1)
+        shown = self.slack.posts[0]["text"]
         self.assertIn("Add bob", shown)
+        self.assertIn("cluster.yml | 2 +-", shown)
+        self.assertNotIn("+users: [bob]", shown)
 
     def test_a_push_runs_only_after_an_approvers_click_with_the_shown_tree(self) -> None:
         self.propose(BOB)
