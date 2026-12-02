@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Send the cluster's admins a private Slack report on the weekly service restart.
+
+Run every Sunday at 04:00 on the front node by nanohpc-restart-report.timer, an hour after the weekly service restart
+(nanohpc-service-restarts, Sunday 03:00 on every machine). One private message to each --to Slack member ID, also
+when all is fine:
+- the front node's run, from `journalctl -u nanohpc-service-restarts` since --since (restarted count, FAILED lines,
+  whether mariadb, slurmdbd and slurmctld were restarted in that order);
+- whether those three are active now, and any start by nanohpc-slurm-service-retry since then;
+- the other machines, from Prometheus (cluster_service_restarts_*): which ran, what failed, and which machines are up
+  (not under maintenance) but did not run;
+- a last line, "Nothing to do." or "To do:" with the items.
+With --failed it sends only a short message that the report failed (OnFailure= of the report's service), so a
+report that cannot be made is not silent. To check an earlier run: --since "YYYY-MM-DD HH:MM".
+"""
+
+import argparse
+import json
+import re
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+# On the front node, restarted last and in this order (nanohpc-service-restarts).
+SLURM_ORDER = ["mariadb", "slurmdbd", "slurmctld"]
+RESTARTS = "nanohpc-service-restarts"
+RETRY = "nanohpc-slurm-service-retry"
+
+
+def report_start(since: str, now: datetime) -> datetime:
+    """When the run to report started: "HH:MM" is today at that time, "YYYY-MM-DD HH:MM" that day (local time)."""
+    if re.fullmatch(r"\d\d:\d\d", since):
+        hour, minute = (int(part) for part in since.split(":"))
+        return now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return datetime.strptime(since, "%Y-%m-%d %H:%M").astimezone()
+
+
+def journal(journalctl: str, unit: str, since: datetime) -> list[str]:
+    """The unit's journal lines since then, message text only."""
+    output = subprocess.run(
+        [journalctl, "-q", "--no-pager", "--output", "cat", "-u", unit, "--since", f"{since:%Y-%m-%d %H:%M:%S}"],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return [line for line in output.splitlines() if line.strip()]
+
+
+def active(systemctl: str, unit: str) -> str:
+    """The unit's state from `systemctl is-active` (active, failed, inactive ...)."""
+    result = subprocess.run([systemctl, "is-active", unit], text=True, capture_output=True, check=False)
+    return result.stdout.strip() or "unknown"
+
+
+def query(prometheus: str, promql: str) -> list[dict]:
+    """An instant query's result vector."""
+    with urlopen(f"{prometheus.rstrip('/')}/api/v1/query?query={quote(promql)}", timeout=20) as response:
+        answer = json.loads(response.read().decode())
+    if answer["status"] != "success":
+        raise RuntimeError(f"Prometheus answered {answer}")
+    return answer["data"]["result"]
+
+
+def restart_results(
+    series: list[dict], up: list[str], since: datetime
+) -> tuple[dict[str, int], list[tuple[str, str]], list[str]]:
+    """From the service restart metrics: the restart count of each machine that ran since then, each (machine, service)
+    those runs could not restart, and the machines that are up with no run."""
+
+    def named(name: str) -> list[dict]:
+        return [item for item in series if item["metric"]["__name__"] == f"cluster_service_restarts_{name}"]
+
+    ran = {
+        item["metric"]["machine"] for item in named("last_run_seconds") if float(item["value"][1]) >= since.timestamp()
+    }
+    counts = {item["metric"]["machine"]: int(float(item["value"][1])) for item in named("restarted")}
+    failed = sorted(
+        (item["metric"]["machine"], item["metric"]["service"])
+        for item in named("failed")
+        if item["metric"]["machine"] in ran
+    )
+    return {machine: counts.get(machine, 0) for machine in sorted(ran)}, failed, sorted(set(up) - ran)
+
+
+def restart_report(
+    cluster: str,
+    front: str,
+    run: list[str],
+    states: dict[str, str],
+    retries: list[str],
+    series: list[dict],
+    up: list[str],
+    since: datetime,
+) -> str:
+    """The report: the front node's run from its journal, its Slurm services now, the other machines from
+    Prometheus, and a last line with what to do, or "Nothing to do."."""
+    todo: list[str] = []
+    at = f"{since:%H:%M}"
+    check = f"check journalctl -u {RESTARTS} on"
+    lines = [f"[{cluster}] Weekly service restart, {since.day} {since:%b}:"]
+    finished = [line for line in run if re.fullmatch(r"\d+ restarted, \d+ failed", line)]
+    failed = [line for line in run if line.startswith("FAILED: ")]
+    if not run:
+        lines.append(f"• {front}: no run found since {at}.")
+        todo.append(
+            f"No service restart ran on {front} since {at}: check `systemctl list-timers {RESTARTS}` on {front}"
+        )
+    elif not finished:
+        lines.append(f"• {front}: the run did not finish. Its last line: {run[-1]}")
+        todo.append(f"The service restart on {front} did not finish: {check} {front}")
+    else:
+        lines.append(f"• {front}: ran, {finished[-1]}.")
+    lines += [f"   {line}" for line in failed]
+    todo += [f"FAILED restart of {line.split()[1].rstrip(':')} on {front}: {check} {front}" for line in failed]
+    restarted = [line[len("restarted: ") :].removesuffix(".service") for line in run if line.startswith("restarted: ")]
+    slurm = [name for name in restarted if name in SLURM_ORDER]
+    if run and not slurm:
+        lines.append(f"• {', '.join(SLURM_ORDER)}: not restarted.")
+    elif slurm == [name for name in SLURM_ORDER if name in slurm]:
+        lines.append(f"• Restarted: {', '.join(slurm)} (in order).")
+    else:
+        lines.append(f"• Restarted: {', '.join(slurm)} (wrong order: it should be {', '.join(SLURM_ORDER)}).")
+        todo.append(f"{', '.join(SLURM_ORDER)} were restarted in the wrong order on {front}: {check} {front}")
+    down = {name: state for name, state in states.items() if state != "active"}
+    if down:
+        running = [name for name in states if name not in down]
+        lines.append(
+            f"• Now: {'; '.join(f'{name} is not active ({state})' for name, state in down.items())}"
+            + (f"; {', '.join(running)} active." if running else ".")
+        )
+        todo += [f"{name} is not running on {front}: check journalctl -u {name}" for name in down]
+    else:
+        lines.append(f"• Now: {', '.join(SLURM_ORDER[:-1])} and {SLURM_ORDER[-1]} are active.")
+    tries = [line for line in retries if line.endswith("trying to start it")]
+    if tries:
+        lines.append(f"• {RETRY} started a crashed service again:")
+        lines += [f"   {line}" for line in tries]
+        crashed = sorted({line.split(".service")[0] for line in tries})
+        todo += [f"{name} crashed after the restart: check journalctl -u {name} on {front}" for name in crashed]
+    else:
+        lines.append(f"• {RETRY}: no crash since the restart.")
+    counts, failures, missing = restart_results(series, up, since)
+    others = {machine: count for machine, count in counts.items() if machine != front}
+    missing = [machine for machine in missing if machine != front]
+    other_failures = [(machine, service) for machine, service in failures if machine != front]
+    parts = [f"ran on {', '.join(f'{name} ({count} restarted)' for name, count in others.items())}"] if others else []
+    parts = parts or ["none ran"]
+    if other_failures:
+        parts.append(f"failed: {', '.join(f'{service} on {machine}' for machine, service in other_failures)}")
+    if missing:
+        parts.append(f"no run: {', '.join(missing)}")
+    lines.append(f"• Other machines: {'; '.join(parts)}.")
+    todo += [f"FAILED restart of {service} on {machine}: {check} {machine}" for machine, service in other_failures]
+    todo += [f"{machine} did not run the service restart: {check} {machine}" for machine in missing]
+    if todo:
+        return "\n".join([*lines, "To do:", *(f"• {item}" for item in todo)])
+    return "\n".join([*lines, "Nothing to do."])
+
+
+def send_private(api: str, token: str, slack_id: str, body: str) -> None:
+    """Send a private Slack message, failing on an API rejection."""
+    request = Request(
+        f"{api.rstrip('/')}/chat.postMessage",
+        data=json.dumps({"channel": slack_id, "text": body}).encode(),
+        headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {token}"},
+        method="POST",
+    )
+    with urlopen(request, timeout=20) as response:
+        answer = json.load(response)
+    if not answer.get("ok"):
+        raise RuntimeError(f"Slack refused the private message: {answer.get('error')}")
+
+
+def main() -> None:
+    """Make the report (or the failure notice) and send it to every --to admin."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--cluster", required=True, help="the cluster's name, at the top of the message")
+    parser.add_argument("--front", required=True, help="this front node's machine name")
+    parser.add_argument("--to", action="append", required=True, help="an admin's Slack member ID")
+    parser.add_argument("--bot-token-file", type=Path, required=True)
+    parser.add_argument("--slack-api", required=True, help="https://slack.com/api")
+    parser.add_argument("--failed", action="store_true", help="only say that the report failed")
+    parser.add_argument("--since", help='when the weekly restart started: "HH:MM" today or "YYYY-MM-DD HH:MM"')
+    parser.add_argument("--now", help='"now", or an ISO time (tests)')
+    parser.add_argument("--journalctl")
+    parser.add_argument("--systemctl")
+    parser.add_argument("--prometheus", help="the front node's Prometheus, http://127.0.0.1:9090")
+    args = parser.parse_args()
+    token = args.bot_token_file.read_text().strip()
+    if args.failed:
+        text = (
+            f"[{args.cluster}] The Sunday service restart report failed on {args.front}, so this week's restart was not "
+            f"checked. Details: journalctl -u nanohpc-restart-report on {args.front}."
+        )
+    else:
+        if not (args.since and args.now and args.journalctl and args.systemctl and args.prometheus):
+            parser.error("--since, --now, --journalctl, --systemctl and --prometheus are required for the report")
+        now = datetime.now().astimezone() if args.now == "now" else datetime.fromisoformat(args.now).astimezone()
+        since = report_start(args.since, now)
+        states = {name: active(args.systemctl, f"{name}.service") for name in SLURM_ORDER}
+        up = query(args.prometheus, 'up{job=~"node|node-.+"} == 1 unless on(machine) cluster_machine_maintenance')
+        text = restart_report(
+            args.cluster,
+            args.front,
+            journal(args.journalctl, f"{RESTARTS}.service", since),
+            states,
+            journal(args.journalctl, f"{RETRY}.service", since),
+            query(args.prometheus, '{__name__=~"cluster_service_restarts_.*"}'),
+            [item["metric"]["machine"] for item in up],
+            since,
+        )
+    for slack_id in args.to:
+        send_private(args.slack_api, token, slack_id, text)
+
+
+if __name__ == "__main__":
+    main()
