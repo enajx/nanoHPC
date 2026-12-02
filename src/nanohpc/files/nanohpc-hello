@@ -315,7 +315,8 @@ def summary(user: str, colors: list[int] | None, utf8: bool) -> list[str]:
     )
     running = states.stdout.split().count("RUNNING") if states is not None and states.returncode == 0 else "unknown"
     data = fresh_snapshot()
-    everyone = jobs(data["running_jobs"]) if data else "unknown jobs"
+    # No count while the Slurm controller does not answer (status.json then has running_jobs null).
+    everyone = jobs(data["running_jobs"]) if data and data["running_jobs"] is not None else "unknown jobs"
     wait = waiting(data.get("average_wait_seconds_7d")) if data else "unknown"
     # Values with their units in the palette's soft, non-bold tone.
     value = (lambda text: f"\033[38;5;{value_tone(colors)}m{text}\033[0m") if colors else (lambda text: text)

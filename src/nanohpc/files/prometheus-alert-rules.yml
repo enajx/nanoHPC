@@ -2,8 +2,10 @@
 # no repeat). Every alert keeps firing for 7 days after its condition ends, so a problem that comes back within
 # those 7 days is the same alert and posts nothing; after 7 days it ends, and a later one is new.
 # cluster-health runs every 5 minutes on every machine and writes each check's state as metrics
-# (cluster_health_check_state: 0 ok, 1 warning, 2 failing). A state is kept 5 minutes until the next run,
-# so `for: 7m` skips a single bad run and alerts on the second one, about 7 minutes after the first.
+# (cluster_health_check_state: 0 ok, 1 warning, 2 failing). A check alerts once it has been failing or warning for
+# 30 minutes (`for: 30m`), so a short problem, such as a service restart, posts nothing.
+# While the Slurm controller does not answer (cluster_slurm_answering 0, from the status collector), its own alert
+# replaces the front node's health check alerts, which all follow from it.
 # A machine under maintenance (a Slurm maintenance reservation, drained with a reason starting "maintenance", or a
 # paused queue), also when it is off, gets no alert at all; an offline machine gets only MachineMetricsMissing,
 # since its own metrics stop and the front node's checks leave out machines that are offline or under maintenance.
@@ -15,9 +17,15 @@ groups:
       - record: cluster_machine_maintenance
         expr: label_replace(cluster_node_maintenance == 1, "machine", "$1", "node", "(.*)")
 
+      # The status collector's own checks are left to StatusSnapshotOld once the collector has written status.json.
       - alert: HealthCheckFailing
-        expr: (cluster_health_check_state == 2) unless on(machine) cluster_machine_maintenance
-        for: 7m
+        expr: >-
+          (
+            cluster_health_check_state == 2
+            unless on(machine, check) (cluster_health_check_state{check=~"the status snapshot is fresh.*|the status collector's last run worked"} and on(machine) cluster_status_timestamp_seconds)
+            unless on(machine) (cluster_slurm_answering == 0)
+          ) unless on(machine) cluster_machine_maintenance
+        for: 30m
         keep_firing_for: 7d
         labels:
           severity: critical
@@ -25,8 +33,8 @@ groups:
           summary: 'The check "{{ $labels.check }}" is failing on {{ $labels.machine }}.'
 
       - alert: HealthCheckWarning
-        expr: (cluster_health_check_state == 1 unless on(machine, check) cluster_health_machine_check_state unless on(machine, check) cluster_health_check_state{check=~"the last successful /home backup is .*"}) unless on(machine) cluster_machine_maintenance
-        for: 7m
+        expr: (cluster_health_check_state == 1 unless on(machine, check) cluster_health_machine_check_state unless on(machine, check) cluster_health_check_state{check=~"the last successful /home backup is .*"} unless on(machine) (cluster_slurm_answering == 0)) unless on(machine) cluster_machine_maintenance
+        for: 30m
         keep_firing_for: 7d
         labels:
           severity: warning
@@ -38,7 +46,7 @@ groups:
       # leaves out the front node's own line for such a check.
       - alert: MachineCheckWarning
         expr: label_replace(cluster_health_machine_check_state == 1, "machine", "$1", "about", "(.*)") unless on(machine) cluster_machine_maintenance
-        for: 7m
+        for: 30m
         keep_firing_for: 7d
         labels:
           severity: warning
@@ -87,6 +95,44 @@ groups:
           severity: info
         annotations:
           summary: "{{ $labels.machine }} is back online."
+
+      # The status collector writes cluster_slurm_answering 0 when `scontrol` fails, and still writes status.json.
+      # One post after 30 minutes, and one when the controller answers again (also in its 7 days after).
+      - alert: SlurmControllerNotAnswering
+        expr: (cluster_slurm_answering == 0) unless on(machine) cluster_machine_maintenance
+        for: 30m
+        keep_firing_for: 7d
+        labels:
+          severity: critical
+        annotations:
+          summary: "The Slurm controller on {{ $labels.machine }} has not answered for 30 minutes: jobs cannot be submitted or start. See journalctl -u slurmctld -u slurmdbd -u nanohpc-slurm-service-retry there."
+
+      - alert: SlurmControllerAnsweringAgain
+        expr: (cluster_slurm_answering == 1 and on(machine) ALERTS{alertname="SlurmControllerNotAnswering", alertstate="firing"}) unless on(machine) cluster_machine_maintenance
+        keep_firing_for: 7d
+        labels:
+          severity: info
+        annotations:
+          summary: "The Slurm controller on {{ $labels.machine }} is answering again."
+
+      # status.json (cluster_status_timestamp_seconds: when the status collector last wrote it) older than 30 minutes:
+      # the website and the alerts that read the collector's figures are out of date. One post, and one when it is
+      # updated again.
+      - alert: StatusSnapshotOld
+        expr: (time() - cluster_status_timestamp_seconds > 1800) unless on(machine) cluster_machine_maintenance
+        keep_firing_for: 7d
+        labels:
+          severity: critical
+        annotations:
+          summary: "The status snapshot (status.json) on {{ $labels.machine }} has not been updated for 30 minutes. See journalctl -u nanohpc-monitor-snapshot there."
+
+      - alert: StatusSnapshotUpdatedAgain
+        expr: (time() - cluster_status_timestamp_seconds <= 1800 and on(machine) ALERTS{alertname="StatusSnapshotOld", alertstate="firing"}) unless on(machine) cluster_machine_maintenance
+        keep_firing_for: 7d
+        labels:
+          severity: info
+        annotations:
+          summary: "The status snapshot (status.json) on {{ $labels.machine }} is updated again."
 
       # The backup writes its last exit code after each run; it stays until a later run works.
       - alert: BackupFailed

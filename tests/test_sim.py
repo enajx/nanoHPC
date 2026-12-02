@@ -2426,7 +2426,8 @@ class SimSlackTest(SimUsersBase):
 
         with self.subTest("a failing check is posted once; its end and its return within 7 days post nothing"):
             self.health("cpu1", "sudo systemctl stop nanohpc-scratch-cleanup.timer")
-            for _ in range(90):
+            # The alert rules wait 30 minutes before a failing check is posted.
+            for _ in range(240):
                 if self.channel("Problem", "scratch cleanup timer", "cpu1"):
                     break
                 time.sleep(10)
@@ -2441,9 +2442,9 @@ class SimSlackTest(SimUsersBase):
             )
             # Past Alertmanager's group interval (5 minutes), so a resolved alert would have been sent by now.
             time.sleep(330)
-            # It fails again, past the rule's 7 minutes and Alertmanager's wait: still nothing new.
+            # It fails again, past the rule's 30 minutes and Alertmanager's wait: still nothing new.
             self.health("cpu1", "sudo systemctl stop nanohpc-scratch-cleanup.timer")
-            time.sleep(600)
+            time.sleep(2100)
             self.assertEqual(len(self.channel("Problem", "scratch cleanup timer", "cpu1")), 1, self.posts())
             self.assertEqual(self.channel("Resolved"), [])
             self.health("cpu1", "sudo systemctl start nanohpc-scratch-cleanup.timer")

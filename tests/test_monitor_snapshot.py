@@ -591,6 +591,82 @@ class SnapshotTests(unittest.TestCase):
             self.assertNotIn("Slurm", markdown.read_text())
 
 
+class ControllerDownTests(unittest.TestCase):
+    """When the Slurm controller does not answer, status.json is still written and says so, so the website shows it
+    and the alert rules can post it (a run that only failed left an old, healthy-looking status.json behind)."""
+
+    def test_status_is_written_when_the_controller_does_not_answer(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="monitor-snapshot-") as directory:
+            root = Path(directory)
+            output, mirror, metrics, machines = (root / name for name in ("status.json", "m.json", "c.prom", "m.md"))
+            machine_file = root / "machines.json"
+            machine_file.write_text(json.dumps(MACHINES))
+            env = fake_slurm(root)
+            args = [
+                *(sys.executable, str(COLLECTOR), "--output", str(output), "--mirror-output", str(mirror)),
+                *("--metrics", str(metrics), "--machine-markdown-output", str(machines), "--controller", "front"),
+                *("--cluster-name", "demo", "--machines", str(machine_file), "--refresh-seconds", "30"),
+                *("--accounting-start", "2025-09-01T12:00:00", "--users", "alice"),
+            ]
+            # With no earlier status.json there is nothing to show: the run fails and writes nothing.
+            first = subprocess.run(
+                args, env=dict(env, TEST_FAIL="scontrol"), capture_output=True, text=True, check=False
+            )
+            self.assertNotEqual(first.returncode, 0)
+            self.assertFalse(output.exists())
+            good = subprocess.run(args, env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            answered = json.loads(output.read_text())
+            self.assertEqual(
+                (answered["slurm_answering"], answered["slurm_answered_at"]), (True, answered["generated_at"])
+            )
+            self.assertIn("cluster_slurm_answering 1\n", metrics.read_text())
+            before_machines = machines.read_bytes()
+            for _ in range(2):
+                down = subprocess.run(
+                    args, env=dict(env, TEST_FAIL="scontrol"), capture_output=True, text=True, check=False
+                )
+                # Still a failed run for systemd, after status.json is written.
+                self.assertNotEqual(down.returncode, 0)
+                self.assertIn("The Slurm controller is not answering", down.stderr)
+                data = json.loads(output.read_text())
+                self.assertEqual(mirror.read_bytes(), output.read_bytes())
+                self.assertGreater(data["generated_at"], answered["generated_at"])
+                self.assertEqual(
+                    (data["slurm_answering"], data["slurm_answered_at"]), (False, answered["generated_at"])
+                )
+                front = data["nodes"][0]
+                self.assertEqual((front["name"], front["health"]), ("front", "Warning"))
+                self.assertEqual(
+                    front["health_details"],
+                    ["The Slurm controller is not answering"] + answered["nodes"][0]["health_details"],
+                )
+                # No old value is shown as current: compute machines Unknown, no jobs; storage is left as it was.
+                for node in data["nodes"]:
+                    if node["role"] == "Compute":
+                        self.assertEqual(
+                            (node["health"], node["health_details"], node["gpu_usage"], node["available_gpus"]),
+                            ("Unknown", ["The Slurm controller is not answering"], "Unknown", None),
+                        )
+                self.assertEqual(data["nodes"][-1], answered["nodes"][-1])
+                self.assertEqual((data["jobs"], data["running_jobs"], data["pending_jobs"]), ([], None, None))
+                # The metrics keep Slurm's last answer, say the controller does not answer, and when status.json was
+                # written; machines.md is left as it was.
+                prom = metrics.read_text()
+                self.assertEqual(prom.count("cluster_slurm_answering 0\n"), 1)
+                self.assertNotIn("cluster_slurm_answering 1", prom)
+                self.assertEqual(prom.count("\ncluster_status_timestamp_seconds "), 1)
+                self.assertIn("cluster_node_maintenance{", prom)
+                self.assertEqual(machines.read_bytes(), before_machines)
+            again = subprocess.run(args, env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            back = json.loads(output.read_text())
+            self.assertEqual(
+                (back["slurm_answering"], back["nodes"][0]["health_details"]),
+                (True, answered["nodes"][0]["health_details"]),
+            )
+
+
 class GpuTotalTests(unittest.TestCase):
     """The Overview GPU card counts only machines with known presence."""
 

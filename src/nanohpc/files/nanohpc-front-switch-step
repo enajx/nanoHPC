@@ -179,6 +179,12 @@ def take(source: str, peer: str, since: str, fence_run: str, dry_run: bool) -> N
         present = [name for name, _, _ in FOLDERS if (nightly / name).is_dir()]
         print(f"Would restore from {source}'s copies: the Slurm state, the accounting database, {', '.join(present)}.")
         return
+    # nanohpc-slurm-service-retry starts only failed units, once the fence is released: clear a failed state (a boot
+    # while fenced leaves both failed) so it cannot start them before the copies are restored.
+    for unit in ("slurmdbd.service", "slurmctld.service"):
+        cleared = subprocess.run(["systemctl", "reset-failed", unit], capture_output=True, text=True, check=False)
+        if cleared.returncode != 0 and "not loaded" not in cleared.stderr:
+            fail(f"systemctl reset-failed {unit} failed: {cleared.stderr.strip()}")
     run([fence_run, "--release"])
     TOOK_OVER.parent.mkdir(parents=True, exist_ok=True)
     # SINCE: the switch's time (front_since), which the deploy then records on every machine.

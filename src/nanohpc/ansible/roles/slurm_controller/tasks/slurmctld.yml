@@ -1,6 +1,19 @@
 # The Slurm controller, restarted when its configuration changed (slurm_config.yml), and the partitions' GPU
 # limits (also run alone by --only policy, partitions, and node).
 
+# Restart order: mariadb, then slurmdbd, then slurmctld last. A slurmctld started while slurmdbd refuses connections
+# can crash and stay down, so it is (re)started only once `sacctmgr show cluster` answers; after 120 s the deploy
+# fails here and leaves slurmctld alone.
+- name: Wait for the accounting daemon to answer before the Slurm controller (re)starts
+  ansible.builtin.command: sacctmgr --noheader --parsable2 show cluster format=Cluster
+  register: accounting_answers
+  changed_when: false
+  check_mode: false
+  until: accounting_answers.rc == 0
+  retries: 60  # 120 s
+  delay: 2
+  when: not slurm_install_pending and not slurm_accounting_pending
+
 - name: Run the Slurm controller
   ansible.builtin.service:
     name: slurmctld

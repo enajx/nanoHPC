@@ -273,6 +273,13 @@ class NanohpcHelloTests(unittest.TestCase):
         self.assertIn("Cluster is running unknown jobs  |  7d Waiting time: unknown", output)
         self.assertIn("GPU-hours (last 30 days): unknown", output)
 
+    def test_jobs_are_unknown_while_the_controller_does_not_answer(self) -> None:
+        """The snapshot writes running_jobs null while the Slurm controller does not answer."""
+        data = json.loads(self.snapshot.read_text())
+        data.update(running_jobs=None, slurm_answering=False)
+        self.snapshot.write_text(json.dumps(data))
+        self.assertIn("Cluster is running unknown jobs", self.plain())
+
     def test_disk_usage_when_not_measured_or_not_on_the_front_node(self) -> None:
         """No box yet says when it is measured; no box folder points to the front node."""
         (self.usage / self.user).unlink()

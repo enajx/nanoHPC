@@ -8,7 +8,12 @@ Prometheus alone. Never execute visitor-supplied queries. Write:
 - machines.md, a Markdown table of the compute machines (`--machine-markdown-output`, and a copy at
   `--machine-markdown-mirror-output`);
 - cluster.prom, snapshot and mode-specific figures for node_exporter's textfile collector (`--metrics`).
-Every file is replaced whole, and only after all reads succeed: any failure leaves the last good files.
+Every file is replaced whole, and only after all reads succeed: any failure leaves the last good files. One
+exception in Slurm mode: when the Slurm controller does not answer (`scontrol show nodes` fails or times out),
+status.json is still written from the last one, marked `slurm_answering: false` (with `slurm_answered_at`, when it
+last answered): the front node is Needs Attention with that reason, the compute machines are Unknown, and there are
+no jobs. cluster.prom keeps Slurm's last answer, with cluster_slurm_answering 0 and a new
+cluster_status_timestamp_seconds; machines.md is left as it is. The run then exits 1.
 
 Arguments (all set by the operator, never from the website):
   --mode slurm|monitor      Slurm is the default for existing deployments.
@@ -52,6 +57,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -75,6 +81,72 @@ MONITOR_ROLE_NAMES = {"monitor": "Monitor", "machine": "Machine"}
 def read(arguments: list[str]) -> str:
     """Fail the entire collection if any required source fails or times out."""
     return subprocess.run(arguments, capture_output=True, text=True, check=True, timeout=25).stdout.strip()
+
+
+# The reason shown on the front node while Slurm does not answer.
+NOT_ANSWERING = "The Slurm controller is not answering"
+
+
+def slurm_nodes() -> str | None:
+    """Slurm's nodes, one per line; None when the controller does not answer (the command fails or times out)."""
+    try:
+        return read(["scontrol", "show", "nodes", "--oneliner"])
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+
+
+def not_answering(last: dict, now: datetime, controller: str) -> dict:
+    """The last status.json, written now, marked that the Slurm controller does not answer: the front node is Needs
+    Attention with that reason, and no old value is shown as current: the compute machines stay listed but are
+    Unknown, without their Slurm state, and the queue is empty."""
+    # A status.json from before these fields has neither: Slurm answered when it was written.
+    answered_at = last["generated_at"] if last.get("slurm_answering", True) else last["slurm_answered_at"]
+    snapshot = {
+        **last,
+        "generated_at": now.isoformat(),
+        "slurm_answering": False,
+        "slurm_answered_at": answered_at,
+        "jobs": [],
+        "priorities": [],
+        "running_jobs": None,
+        "pending_jobs": None,
+        "total_gpus": 0,
+        "allocated_gpus": 0,
+        "queue_paused": False,
+    }
+    nodes = []
+    for node in snapshot["nodes"]:
+        if node["name"] == controller:
+            if NOT_ANSWERING not in node["health_details"]:
+                node = {**node, "health": "Warning", "health_details": [NOT_ANSWERING] + node["health_details"]}
+        elif node["role"] == ROLE_NAMES["compute"]:
+            node = {**node, "health": "Unknown", "health_details": [NOT_ANSWERING], "gpu_usage": "Unknown"}
+            node["available_gpus"] = None
+        nodes.append(node)
+    snapshot["nodes"] = nodes
+    return snapshot
+
+
+def not_answering_metrics(last: str, now: datetime) -> str:
+    """The last cluster.prom with cluster_slurm_answering 0 and this run's cluster_status_timestamp_seconds."""
+    kept = [
+        line
+        for line in last.splitlines()
+        if not re.match(r"(# (HELP|TYPE) )?cluster_(slurm_answering|status_timestamp_seconds)\b", line)
+    ]
+    return "\n".join(kept + answering_metrics(False, now)) + "\n"
+
+
+def answering_metrics(answering: bool, now: datetime) -> list[str]:
+    """Whether the Slurm controller answered, and when status.json was written (the alert rules use both)."""
+    return [
+        "# HELP cluster_slurm_answering Whether the Slurm controller answered the last status collection (1 yes, 0 no).",
+        "# TYPE cluster_slurm_answering gauge",
+        f"cluster_slurm_answering {int(answering)}",
+        "# HELP cluster_status_timestamp_seconds When status.json was last written.",
+        "# TYPE cluster_status_timestamp_seconds gauge",
+        f"cluster_status_timestamp_seconds {now.timestamp()}",
+    ]
 
 
 def read_accounting(arguments: list[str]) -> str:
@@ -539,6 +611,7 @@ def finished_job_metrics(records: str, active_ids: set[str], now: int) -> list[s
 
 
 def collect(
+    node_lines: str,
     controller: str,
     machines: dict[str, dict[str, Any]],
     refresh: int,
@@ -548,7 +621,7 @@ def collect(
     excluded_users: set[str],
 ) -> tuple[dict, str]:
     """Read current scheduler state and allocation accounting using fixed commands."""
-    nodes = [fields(line) for line in read(["scontrol", "show", "nodes", "--oneliner"]).splitlines()]
+    nodes = [fields(line) for line in node_lines.splitlines()]
     jobs = [line.split("|") for line in read(["squeue", "--noheader", "--array", "--format=%i|%u|%T"]).splitlines()]
     queue = json.loads(read(["squeue", "--array", "--json"]))
     if queue.get("errors"):
@@ -739,6 +812,8 @@ def collect(
     result = {
         "generated_at": now.isoformat(),
         "refresh_seconds": refresh,
+        "slurm_answering": True,
+        "slurm_answered_at": now.isoformat(),
         "accounting_start": accounting_start,
         "maintenance": maintenance,
         "running_jobs": sum(row[2] == "RUNNING" for row in jobs),
@@ -771,6 +846,7 @@ def collect(
         "# HELP cluster_snapshot_timestamp_seconds Last fully successful collection.",
         "# TYPE cluster_snapshot_timestamp_seconds gauge",
         f"cluster_snapshot_timestamp_seconds {now.timestamp()}",
+        *answering_metrics(True, now),
     ]
     for key in ("running_jobs", "pending_jobs", "total_gpus", "allocated_gpus"):
         metrics.extend([f"# TYPE cluster_{key} gauge", f"cluster_{key} {result[key]}"])
@@ -892,7 +968,19 @@ def main() -> None:
             parser.error("--accounting-start and at least one --users name are required in Slurm mode")
         if datetime.fromisoformat(args.accounting_start).tzinfo is not None:
             parser.error("--accounting-start must be a local time without a timezone, as sacct reads it")
+        node_lines = slurm_nodes()
+        if node_lines is None:
+            # Still written, so the website and the alerts see it; machines.md keeps Slurm's last answer.
+            now = datetime.now(UTC)
+            down = json.dumps(not_answering(json.loads(args.output.read_text()), now, args.controller), indent=2) + "\n"
+            last_metrics = args.metrics.read_text() if args.metrics.exists() else ""
+            atomic_write(args.metrics, not_answering_metrics(last_metrics, now))
+            atomic_write(args.output, down)
+            if args.mirror_output:
+                atomic_write(args.mirror_output, down)
+            sys.exit(f"cluster-monitor-snapshot: {NOT_ANSWERING}")
         result, metrics = collect(
+            node_lines,
             args.controller,
             read_machines(args.machines),
             args.refresh_seconds,
