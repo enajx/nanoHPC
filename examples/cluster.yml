@@ -107,7 +107,7 @@ policy:
   default_cpus_per_gpu: 4
   default_memory_mb_per_cpu: 1024
   fairshare_weight: 40000       # recent GPU usage, classic fair share
-  fairshare_half_life: "45-00:00:00"
+  fairshare_half_life: "180-00:00:00"
   age_weight: 0                 # waiting time (0: waiting adds no priority)
   age_max: "7-00:00:00"
   short_job_bonus: 5000         # shorter --time: up to this many points, 0 at the default partition's max_time

@@ -14,6 +14,7 @@
  *     "scratch_cleanup_days": int   // staged scratch data unused this long is deleted
  *     "interactive_machine_rule": str // configured placement rule, empty when unset
  *     "cpu_job_rule": str           // optional; where jobs without a GPU run (the CPU track), empty without one
+ *     "fairshare_rule": str         // optional; what fair share counts and its half-life, for the Cluster policy page
  *     "priority_rule": str          // the short-job bonus and waiting-time sentences of the Cluster policy page
  *     "resubmit_rule": str          // the FAQ answer on cancelling and resubmitting a job
  *     "faq": [{"question": str, "answer": str}] // optional; the administrator's own FAQ entries
@@ -35,6 +36,7 @@ export type SiteSettings = {
   scratch_cleanup_days: number
   interactive_machine_rule?: string
   cpu_job_rule?: string
+  fairshare_rule?: string
   priority_rule: string
   resubmit_rule: string
   faq?: SiteFaqEntry[]
@@ -56,8 +58,8 @@ export type MonitorSiteSettings = {
 
 export type LoadedSiteSettings = SiteSettings | MonitorSiteSettings
 
-const settingNames = ['cluster_name', 'logo', 'login_address', 'login_note', 'home_quota_soft_gb', 'home_quota_hard_gb', 'scratch_cleanup_days', 'interactive_machine_rule', 'cpu_job_rule', 'priority_rule', 'resubmit_rule', 'faq', 'security', 'demo']
-const requiredNames = settingNames.filter(name => name !== 'demo' && name !== 'interactive_machine_rule' && name !== 'cpu_job_rule' &&name !== 'faq' && name !== 'login_note' && name !== 'security')
+const settingNames = ['cluster_name', 'logo', 'login_address', 'login_note', 'home_quota_soft_gb', 'home_quota_hard_gb', 'scratch_cleanup_days', 'interactive_machine_rule', 'cpu_job_rule', 'fairshare_rule', 'priority_rule', 'resubmit_rule', 'faq', 'security', 'demo']
+const requiredNames = settingNames.filter(name => name !== 'demo' && name !== 'interactive_machine_rule' && name !== 'cpu_job_rule' && name !== 'fairshare_rule' && name !== 'faq' && name !== 'login_note' && name !== 'security')
 
 /** Check site.json's content against the contract above and name the first problem. */
 export function checkSiteSettings(value: unknown): LoadedSiteSettings {
@@ -92,6 +94,7 @@ export function checkSiteSettings(value: unknown): LoadedSiteSettings {
   }
   if (settings.interactive_machine_rule !== undefined && typeof settings.interactive_machine_rule !== 'string') throw new Error('site.json: interactive_machine_rule must be text')
   if (settings.cpu_job_rule !== undefined && typeof settings.cpu_job_rule !== 'string') throw new Error('site.json: cpu_job_rule must be text')
+  if (settings.fairshare_rule !== undefined && typeof settings.fairshare_rule !== 'string') throw new Error('site.json: fairshare_rule must be text')
   if (settings.login_note !== undefined && typeof settings.login_note !== 'string') throw new Error('site.json: login_note must be text')
   if (settings.faq !== undefined && !(Array.isArray(settings.faq) && settings.faq.every(isFaqEntry))) throw new Error('site.json: faq must be a list of {question, answer} texts')
   if (settings.demo !== undefined && typeof settings.demo !== 'boolean') throw new Error('site.json: demo must be a boolean')

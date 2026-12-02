@@ -686,6 +686,7 @@ def site_data(config: dict[str, Any]) -> dict[str, Any]:
         "scratch_cleanup_days": config["scratch"]["cleanup_days"],
         "interactive_machine_rule": " ".join(rules),
         "cpu_job_rule": cpu_job_rule(config),
+        "fairshare_rule": fairshare_rule(config),
         "priority_rule": priority_rule(config),
         "resubmit_rule": resubmit_rule(config),
         "faq": config["faq"],
@@ -766,6 +767,23 @@ def cpu_job_rule(config: dict[str, Any]) -> str:
         f"Without --mem, a job without a GPU gets {policy['cpu_job_default_memory_mb_per_cpu']} MiB per CPU."
     )
     return " ".join(sentences)
+
+
+def fairshare_rule(config: dict[str, Any]) -> str:
+    """Return the Cluster policy page's sentences on what fair share counts and how fast it fades, from cluster.yml."""
+    policy = config["policy"]
+    cpu, shared = cpu_track(config)
+    weight = policy["cpu_billing_weight"]
+    if (cpu or shared) and weight > 0:
+        counted = (
+            f"Jobs without a GPU count their CPU time instead: {1 / weight:g} CPU-hours count as 1 GPU-hour. "
+            "RAM does not count."
+        )
+    else:
+        counted = "CPU and RAM do not count."
+    days, _, clock = policy["fairshare_half_life"].rpartition("-")
+    half_life = f"{int(days)} days" if days and clock == "00:00:00" else policy["fairshare_half_life"]
+    return f"{counted} Usage counts half after {half_life} (the fair-share half-life)."
 
 
 def priority_rule(config: dict[str, Any]) -> str:

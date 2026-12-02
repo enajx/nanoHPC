@@ -32,6 +32,7 @@ export type GuideValues = {
   scratch_cleanup_days: string
   interactive_machine_rule?: string
   cpu_job_rule?: string
+  fairshare_rule?: string
   priority_rule: string
   resubmit_rule: string
 }
@@ -46,6 +47,7 @@ export const templateValues: GuideValues = {
   scratch_cleanup_days: '{{scratch_cleanup_days}}',
   interactive_machine_rule: '{{interactive_machine_rule}}',
   cpu_job_rule: '{{cpu_job_rule}}',
+  fairshare_rule: '{{fairshare_rule}}',
   priority_rule: '{{priority_rule}}',
   resubmit_rule: '{{resubmit_rule}}',
 }
@@ -61,6 +63,7 @@ export function siteValues(site: SiteSettings): GuideValues {
     scratch_cleanup_days: String(site.scratch_cleanup_days),
     interactive_machine_rule: site.interactive_machine_rule ?? '',
     cpu_job_rule: site.cpu_job_rule ?? '',
+    fairshare_rule: site.fairshare_rule ?? '',
     priority_rule: site.priority_rule,
     resubmit_rule: site.resubmit_rule,
   }
@@ -168,7 +171,7 @@ export function faqEntries(values: GuideValues): FaqEntry[] {
 export function policyExplanation(values: GuideValues) {
   return {
     title: 'Queue ranking',
-    text: `GPU-hours are allocated GPU count multiplied by runtime. CPU and RAM do not contribute to fair-share usage. Usage counts half after the configured fair-share half-life (45 days by default). The more of the cluster’s recent GPU-hours you used compared with your equal share, the lower your fair-share factor. ${values.priority_rule} Running jobs are not interrupted by ranking, and priority does not guarantee a start time.`,
+    text: `GPU-hours are allocated GPU count multiplied by runtime. ${values.fairshare_rule || 'CPU and RAM do not count. Usage counts half after the configured fair-share half-life.'} The more of the cluster’s recent usage you had compared with your equal share, the lower your fair-share factor. ${values.priority_rule} Running jobs are not interrupted by ranking, and priority does not guarantee a start time.`,
     command: 'sshare -al\nsprio',
     liveSummary: 'The partition names, default partition, time limits, and machines are live values. Open the website policy page for the current partition summary.',
   }

@@ -91,6 +91,7 @@ class WebsiteBuildTest(unittest.TestCase):
             "scratch_cleanup_days",
             "interactive_machine_rule",
             "cpu_job_rule",
+            "fairshare_rule",
             "priority_rule",
             "resubmit_rule",
             "login_note",

@@ -215,7 +215,8 @@ def render_slurm_conf(config: dict[str, Any], hostnames: dict[str, str], simulat
         f"Default=NO MaxTime={config['partitions'][default_partition(config)]['max_time']} "
         f"DefMemPerCPU={policy['cpu_job_default_memory_mb_per_cpu']}"
     )
-    billing = "TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1 OverSubscribe=NO State=UP"
+    # Fair share counts their CPU time: policy.cpu_billing_weight GPU-hours per CPU-hour.
+    billing = f"TRESBillingWeights=CPU={policy['cpu_billing_weight']:g},Mem=0,GRES/gpu=1 OverSubscribe=NO State=UP"
     if cpu_machines:
         lines.append(
             f"PartitionName={CPU_PARTITION} Nodes={','.join(cpu_machines)} {common} "

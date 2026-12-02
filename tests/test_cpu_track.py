@@ -83,6 +83,21 @@ class SlurmConfTest(unittest.TestCase):
         conf = render(config, {name: name for name in config["machines"]}, False).slurm_conf
         self.assertNotIn("cpu-on-gpu", conf)
 
+    def test_fair_share_counts_cpu_time(self) -> None:
+        """Jobs without a GPU count 32 CPU-hours as 1 GPU-hour by default; GPU partitions count only GPUs."""
+        config = config_of(None)
+        conf = render(config, {name: name for name in config["machines"]}, False).slurm_conf
+        lines = {line.split()[0]: line for line in conf.splitlines() if line.startswith("PartitionName=")}
+        for name in ("PartitionName=cpu", "PartitionName=cpu-on-gpu"):
+            self.assertIn(" TRESBillingWeights=CPU=0.03125,Mem=0,GRES/gpu=1 ", lines[name])
+        for name in ("PartitionName=main", "PartitionName=interactive"):
+            self.assertIn(" TRESBillingWeights=CPU=0,Mem=0,GRES/gpu=1 ", lines[name])
+        self.assertIn("PriorityDecayHalfLife=180-00:00:00\n", conf)
+        config = config_of(lambda raw: raw["policy"].update(cpu_billing_weight=0.0625))
+        conf = render(config, {name: name for name in config["machines"]}, False).slurm_conf
+        self.assertIn("PartitionName=cpu Nodes=cpu1 ", conf)
+        self.assertEqual(conf.count("TRESBillingWeights=CPU=0.0625,"), 2)
+
     def test_reserved_names(self) -> None:
         raw = copy.deepcopy(yaml.safe_load((ROOT / "examples/cluster.yml").read_text()))
         raw["partitions"]["cpu"] = {"max_time": "01:00:00"}
