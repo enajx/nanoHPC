@@ -58,3 +58,9 @@ src/nanohpc/website-source/test-results/
 src/nanohpc/website-source/playwright-report/
 src/nanohpc/website-demo/
 
+
+# Project notes
+/PROJECT.md
+/TODO.md
+/md
+/policies_to_implement.md
