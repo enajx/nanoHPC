@@ -107,7 +107,8 @@ AGENT_DEFAULTS: dict[str, Any] = {
 SLACK_CHANNEL = re.compile(r"C[A-Z0-9]{2,}")
 SLACK_MEMBER = re.compile(r"[UW][A-Z0-9]{2,}")
 # CrowdSec (both modes): off unless turned on; the cluster's machines and these networks are never blocked.
-CROWDSEC_DEFAULTS: dict[str, Any] = {"enabled": False, "never_block": []}
+# community_list: each machine registers itself (no account) and pulls CrowdSec's community list, sharing nothing.
+CROWDSEC_DEFAULTS: dict[str, Any] = {"enabled": False, "never_block": [], "community_list": False}
 AUTO_DEPLOY_DEFAULTS: dict[str, Any] = {
     "enabled": False,
     "repository": None,
@@ -1193,9 +1194,11 @@ def check_faq(checker: Checker, value: Any) -> list[dict[str, Any]]:
 
 
 def check_crowdsec(checker: Checker, value: Any) -> dict[str, Any]:
-    """Check the optional CrowdSec section: on or off, and the networks (or single addresses) never blocked."""
+    """Check the optional CrowdSec section: on or off, the networks (or single addresses) never blocked, and the
+    community list."""
     crowdsec = with_defaults(checker, value, "crowdsec", CROWDSEC_DEFAULTS)
     checker.boolean(crowdsec["enabled"], "crowdsec.enabled")
+    checker.boolean(crowdsec["community_list"], "crowdsec.community_list")
     networks = crowdsec["never_block"]
     if not isinstance(networks, list):
         checker.fail("crowdsec.never_block", "must be a list of networks, such as [192.0.2.0/24]")

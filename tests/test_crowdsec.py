@@ -47,7 +47,7 @@ class CrowdsecConfigTest(unittest.TestCase):
             raw.pop("crowdsec", None)
             config, errors = check_config(raw)
             self.assertEqual(errors, [])
-            self.assertEqual(config["crowdsec"], {"enabled": False, "never_block": []})
+            self.assertEqual(config["crowdsec"], {"enabled": False, "never_block": [], "community_list": False})
 
     def test_on_with_never_block_networks_in_both_modes(self) -> None:
         for raw in (example(), monitor_example()):
@@ -63,6 +63,7 @@ class CrowdsecConfigTest(unittest.TestCase):
             ({"never_block": ["not a network"]}, "crowdsec.never_block[0]"),
             ({"never_block": ["10.0.0.0/33"]}, "crowdsec.never_block[0]"),
             ({"blocking": False}, "crowdsec.blocking"),
+            ({"community_list": "yes"}, "crowdsec.community_list"),
         ):
             for raw in (example(), monitor_example()):
                 with self.subTest(value=value, mode=raw["cluster"].get("mode", "slurm")):
@@ -71,7 +72,10 @@ class CrowdsecConfigTest(unittest.TestCase):
                     self.assertTrue(any(error.startswith(field) for error in errors), errors)
 
     def test_the_examples_show_the_section_and_editing_keeps_it(self) -> None:
-        self.assertEqual(yaml.safe_load(EXAMPLE.read_text())["crowdsec"], {"enabled": False, "never_block": []})
+        self.assertEqual(
+            yaml.safe_load(EXAMPLE.read_text())["crowdsec"],
+            {"enabled": False, "never_block": [], "community_list": False},
+        )
         self.assertIn("crowdsec:", MONITOR_EXAMPLE.read_text())
         file = clusterfile.load(EXAMPLE)
         file.set_value(["scratch", "cleanup_days"], 10)
@@ -108,7 +112,12 @@ class CrowdsecVariablesTest(unittest.TestCase):
     def test_off_reaches_the_roles_and_hides_the_page(self) -> None:
         variables, site = self.slurm_variables({"enabled": False})
         self.assertFalse(variables["enabled"])
+        self.assertFalse(variables["community_list"])
         self.assertFalse(site["security"])
+
+    def test_the_community_list_reaches_the_roles(self) -> None:
+        variables, _ = self.slurm_variables({"enabled": True, "community_list": True})
+        self.assertTrue(variables["community_list"])
 
     def test_monitor_mode(self) -> None:
         raw = monitor_example()
@@ -187,7 +196,7 @@ class NumbersTest(unittest.TestCase):
         )
         self.metrics_url = metrics.as_uri()
 
-    def run_script(self) -> str:
+    def run_script(self, *extra: str) -> str:
         output = self.directory / "security.prom"
         subprocess.run(
             [
@@ -203,6 +212,7 @@ class NumbersTest(unittest.TestCase):
                 str(self.directory / "state.json"),
                 "--output",
                 str(output),
+                *extra,
             ],
             check=True,
         )
@@ -255,7 +265,8 @@ class NumbersTest(unittest.TestCase):
         self.assertIn("cluster_security_blocks_total 3\n", text)
         self.assertIn("cluster_security_blocks_24h 1\n", text)
         self.assertIn("cluster_security_blocks_7d 2\n", text)
-        self.assertIn("cluster_security_dropped_packets_total 150\n", text)
+        self.assertIn('cluster_security_dropped_packets_total{list="own"} 150\n', text)
+        self.assertNotIn("community", text)
         self.assertIn("cluster_security_refused_logins_total 8\n", text)
         self.assertIn("cluster_security_updated_seconds ", text)
         # A second run with the same alerts counts nothing again.
@@ -274,17 +285,39 @@ class NumbersTest(unittest.TestCase):
         self.assertIn('cluster_security_attacks_total{kind="ssh-bf",country="CN"} 1\n', text)
         self.assertIn("cluster_security_blocked 0\n", text)
 
+    def test_the_community_list_size_and_its_dropped_traffic_apart(self) -> None:
+        """With --community-list: the list's size, and the packets its rule (comment names CAPI) dropped apart from
+        those of CrowdSec's own blocks."""
+        self.iptables.write_text(
+            "#!/bin/sh\necho 'Chain CROWDSEC_CHAIN (1 references)'\n"
+            "echo '    pkts      bytes target prot opt in out source destination'\n"
+            "echo '     120     7200 DROP all -- * * 0.0.0.0/0 0.0.0.0/0 match-set crowdsec-blacklists-0 src'\n"
+            "echo '      30     1800 DROP all -- * * 0.0.0.0/0 0.0.0.0/0 match-set crowdsec-blacklists-1 src "
+            "/* CrowdSec: CAPI */'\n"
+        )
+        self.alerts.write_text("null")
+        # The FAKE cscli answers the community list's query with the same file as the blocks: 3 decisions.
+        self.decisions.write_text(json.dumps([{"decisions": [{"type": "ban"}, {"type": "ban"}, {"type": "ban"}]}]))
+        text = self.run_script("--community-list")
+        self.assertIn('cluster_security_dropped_packets_total{list="own"} 120\n', text)
+        self.assertIn('cluster_security_dropped_packets_total{list="community"} 30\n', text)
+        self.assertIn("cluster_security_community_list 3\n", text)
+        # Without the community list, every dropped packet counts as our own and the list's size is not written.
+        text = self.run_script()
+        self.assertIn('cluster_security_dropped_packets_total{list="own"} 150\n', text)
+        self.assertNotIn("community", text)
+
     def test_no_iptables_is_zero_dropped(self) -> None:
         self.iptables.unlink()
         self.alerts.write_text("null")
         self.decisions.write_text("null")
-        self.assertIn("cluster_security_dropped_packets_total 0\n", self.run_script())
+        self.assertIn('cluster_security_dropped_packets_total{list="own"} 0\n', self.run_script())
 
     def test_no_crowdsec_chain_is_zero_dropped(self) -> None:
         self.iptables.write_text("#!/bin/sh\necho 'iptables: No chain/target/match by that name.' >&2\nexit 1\n")
         self.alerts.write_text("null")
         self.decisions.write_text("null")
-        self.assertIn("cluster_security_dropped_packets_total 0\n", self.run_script())
+        self.assertIn('cluster_security_dropped_packets_total{list="own"} 0\n', self.run_script())
 
 
 def tasks(path: Path) -> list[dict[str, Any]]:
@@ -321,9 +354,68 @@ class DetectionRoleTest(unittest.TestCase):
         named = {task["name"]: task for task in tasks(ROLE / "tasks/main.yml")}
         questions = named["Never register with CrowdSec's central service when the package installs"]["loop"]
         self.assertIn({"question": "crowdsec/capi", "value": "false"}, questions)
-        self.assertIn("Turn the online client off", named)
-        self.assertIn("Require the online client off", named)
-        self.assertNotIn("capi register", (ROLE / "tasks/main.yml").read_text())
+        console = yaml.safe_load(
+            named["Share nothing with CrowdSec's console either"]["ansible.builtin.copy"]["content"]
+        )
+        self.assertEqual(set(console.values()), {False})
+        # Only with the community list does the machine register itself (no account).
+        register = named["Register the machine for the community list"]
+        self.assertEqual(register["ansible.builtin.command"], "cscli capi register")
+        self.assertIn("nanohpc.crowdsec.community_list", register["when"])
+
+    def test_the_community_list_without_sharing(self) -> None:
+        """The community list's settings pull only the community list and share nothing."""
+        defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+        settings = yaml.safe_load(defaults["crowdsec_online_community"])
+        self.assertEqual(settings["online_client"]["sharing"], False)
+        self.assertEqual(settings["online_client"]["pull"], {"community": True, "blocklists": False})
+        self.assertTrue(settings["disable_usage_metrics_export"])
+
+    def test_the_online_client_follows_the_setting(self) -> None:
+        """Run the role's online-client steps with real Ansible on this computer, against a copy of the package's
+        config.yaml lines (not CrowdSec itself): off, on, and off again, each checked by the role's own assert."""
+        named = {task["name"]: task for task in tasks(ROLE / "tasks/main.yml")}
+        steps = copy.deepcopy(
+            [
+                named["Set the online client (off, or the community list without sharing)"],
+                named["Read CrowdSec's settings"],
+                named["Require the online client asked for"],
+            ]
+        )
+        defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.yaml"
+            steps[0]["ansible.builtin.replace"]["path"] = str(config)
+            steps[1]["ansible.builtin.slurp"]["path"] = str(config)
+            package = "api:\n  server:\n" + defaults["crowdsec_online_package"] + "    trusted_ips: []\n"
+            config.write_text(package)
+            playbook = Path(folder) / "play.yml"
+            for community_list in (False, True, True, False):
+                play = {
+                    "hosts": "localhost",
+                    "gather_facts": False,
+                    "vars": {
+                        **{key: value for key, value in defaults.items() if key.startswith("crowdsec_online")},
+                        "crowdsec_pending": False,
+                        "nanohpc": {"crowdsec": {"community_list": community_list}},
+                    },
+                    "tasks": steps,
+                    "handlers": [{"name": "Restart CrowdSec", "ansible.builtin.debug": {"msg": "restart"}}],
+                }
+                playbook.write_text(yaml.safe_dump([play]))
+                result = subprocess.run(
+                    [str(Path(sys.executable).parent / "ansible-playbook"), "-i", "localhost,", "-c", "local",
+                     "-e", f"ansible_python_interpreter={sys.executable}", str(playbook)],
+                    capture_output=True, text=True, check=False,
+                )  # fmt: skip
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                text = config.read_text()
+                if community_list:
+                    online = yaml.safe_load(text)["api"]["server"]["online_client"]
+                    self.assertEqual(online["pull"], {"community": True, "blocklists": False})
+                else:
+                    self.assertNotIn("online_client", yaml.safe_load(text)["api"]["server"])
+                self.assertTrue(text.endswith("    trusted_ips: []\n"))
 
     def test_a_dry_run_on_a_new_machine_downloads_nothing(self) -> None:
         for path in (ROLE / "tasks/main.yml", ROLE / "tasks/blocking.yml"):
@@ -475,9 +567,9 @@ class SecurityDashboardTest(unittest.TestCase):
         # No panel lists single addresses.
         self.assertNotIn("address", json.dumps(dashboard).lower())
         titles = [panel["title"] for panel in dashboard["panels"]]
-        for title in ("SSH refused", "CrowdSec blocks", "CrowdSec dropped", "Top countries, last 7 days"):
+        for title in ("SSH refused", "Our CrowdSec blocks", "Community list", "Top countries, last 7 days"):
             self.assertIn(title, titles)
-        self.assertLessEqual(max(panel["gridPos"]["y"] + panel["gridPos"]["h"] for panel in dashboard["panels"]), 25)
+        self.assertLessEqual(max(panel["gridPos"]["y"] + panel["gridPos"]["h"] for panel in dashboard["panels"]), 26)
 
     def test_installed_and_public_in_both_modes(self) -> None:
         grafana = (ANSIBLE / "roles/grafana/tasks/main.yml").read_text()

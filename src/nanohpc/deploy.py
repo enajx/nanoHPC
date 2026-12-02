@@ -692,12 +692,14 @@ def site_data(config: dict[str, Any]) -> dict[str, Any]:
 
 def crowdsec_variables(config: dict[str, Any], ssh_config: Path | None) -> dict[str, Any]:
     """Return what the crowdsec role needs: on or off, the addresses and networks never blocked (every machine's
-    address, then cluster.yml's list), whether a fresh root login is checked after blocking is turned on (Slurm
-    mode sets up root logins; monitor mode does not), and the SSH config those fresh logins use."""
+    address, then cluster.yml's list), whether the community list is pulled, whether a fresh root login is checked
+    after blocking is turned on (Slurm mode sets up root logins; monitor mode does not), and the SSH config those
+    fresh logins use."""
     addresses = sorted({machine["address"] for machine in config["machines"].values()})
     return {
         "enabled": config["crowdsec"]["enabled"],
         "never_block": [*addresses, *config["crowdsec"]["never_block"]],
+        "community_list": config["crowdsec"]["community_list"],
         "root_login": config["cluster"].get("mode") != "monitor",
         "ssh_config": None if ssh_config is None else str(ssh_config),
     }

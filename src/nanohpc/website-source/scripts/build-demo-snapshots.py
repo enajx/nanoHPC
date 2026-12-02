@@ -124,8 +124,8 @@ SECURITY_NETWORKS = (
 DAYS = [int((END - timedelta(days=7 - day)).timestamp() * 1000) for day in range(1, 8)]
 SECURITY_NUMBERS = {
     "SSH refused": {"24h": 1284, "7d": 9317},
-    "CrowdSec blocks": {"24h": 57, "7d": 402, "now": 21},
-    "CrowdSec dropped": {"24h": 3841, "7d": 25106},
+    "Our CrowdSec blocks": {"24h": 57, "7d": 402, "now": 21, "dropped": 3841},
+    "Community list": {"listed": 14872, "dropped 24h": 2210, "dropped 7d": 15634},
     "Numbers updated": {"ago": 140},
 }
 

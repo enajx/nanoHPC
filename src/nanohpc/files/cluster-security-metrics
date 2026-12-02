@@ -12,8 +12,11 @@ format, for this machine's node exporter (Prometheus adds the machine label):
   detections made (some detections only report; manual blocks are not counted);
 - cluster_security_refused_logins_total: failed SSH logins CrowdSec counted for its SSH rule (restarts at 0 when
   CrowdSec restarts);
-- cluster_security_dropped_packets_total: packets from blocked addresses the firewall rule dropped (restarts at 0
-  when the bouncer restarts; 0 while there is no CrowdSec rule);
+- cluster_security_dropped_packets_total{list}: packets from blocked addresses the firewall rules dropped, from
+  CrowdSec's own blocks (list="own") and, with --community-list, from the community list (list="community");
+  restarts at 0 when the bouncer restarts; 0 while there is no CrowdSec rule;
+- cluster_security_community_list (only with --community-list): the known attackers in CrowdSec's community list,
+  blocked before they try;
 - cluster_security_blocked: addresses blocked now; cluster_security_updated_seconds: when this ran.
 The cluster's machines and never-block networks never appear: CrowdSec makes no alert for them. The user names
 attackers try are never written."""
@@ -85,18 +88,22 @@ def banned(alert: dict) -> bool:
     return any(decision.get("type") == "ban" for decision in alert.get("decisions") or [])
 
 
-def dropped(iptables: str) -> int:
-    """Packets CrowdSec's firewall rules dropped (0 while there is no CrowdSec chain, or no iptables yet: it comes
-    with the bouncer)."""
+def dropped(iptables: str, community_list: bool) -> dict[str, int]:
+    """Packets CrowdSec's firewall rules dropped, by list: "community" for the community list's rule (its comment
+    names CAPI) when COMMUNITY_LIST, "own" for the rest. All 0 while there is no CrowdSec chain, or no iptables yet
+    (it comes with the bouncer)."""
+    counts = {"own": 0, "community": 0} if community_list else {"own": 0}
     if shutil.which(iptables) is None:
-        return 0
+        return counts
     result = subprocess.run(
         [iptables, "-L", "CROWDSEC_CHAIN", "-v", "-x", "-n"], capture_output=True, text=True, check=False
     )
     if result.returncode != 0:
-        return 0
-    lines = result.stdout.splitlines()[2:]
-    return sum(int(line.split()[0]) for line in lines if line.split() and line.split()[0].isdigit())
+        return counts
+    for line in result.stdout.splitlines()[2:]:
+        if line.split() and line.split()[0].isdigit():
+            counts["community" if community_list and "CrowdSec: CAPI" in line else "own"] += int(line.split()[0])
+    return counts
 
 
 def refused(metrics_url: str) -> int:
@@ -110,8 +117,16 @@ def refused(metrics_url: str) -> int:
     )
 
 
-def numbers(alerts: list[dict], blocked: int, packets: int, logins: int, state: dict, now: datetime) -> str:
-    """The metrics text, after counting the new alerts into STATE."""
+def numbers(
+    alerts: list[dict],
+    blocked: int,
+    community: int | None,
+    packets: dict[str, int],
+    logins: int,
+    state: dict,
+    now: datetime,
+) -> str:
+    """The metrics text, after counting the new alerts into STATE. COMMUNITY is None without the community list."""
     counted, totals = state["counted"], state["totals"]
     for alert in alerts:
         if str(alert["id"]) not in counted:
@@ -158,10 +173,22 @@ def numbers(alerts: list[dict], blocked: int, packets: int, logins: int, state: 
         f"cluster_security_blocks_7d {sum(1 for alert in recent if banned(alert))}",
         "# HELP cluster_security_dropped_packets_total Packets from blocked addresses the firewall dropped.",
         "# TYPE cluster_security_dropped_packets_total counter",
-        f"cluster_security_dropped_packets_total {packets}",
+        *[
+            f'cluster_security_dropped_packets_total{{list="{name}"}} {count}'
+            for name, count in sorted(packets.items())
+        ],
         "# HELP cluster_security_refused_logins_total Failed SSH logins CrowdSec counted.",
         "# TYPE cluster_security_refused_logins_total counter",
         f"cluster_security_refused_logins_total {logins}",
+        *(
+            []
+            if community is None
+            else [
+                "# HELP cluster_security_community_list Known attackers in the community list, blocked before they try.",
+                "# TYPE cluster_security_community_list gauge",
+                f"cluster_security_community_list {community}",
+            ]
+        ),
         "# HELP cluster_security_blocked Addresses blocked now.",
         "# TYPE cluster_security_blocked gauge",
         f"cluster_security_blocked {blocked}",
@@ -189,6 +216,7 @@ def main() -> None:
     parser.add_argument("--metrics", required=True, help="CrowdSec's own metrics address")
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--community-list", action="store_true", help="CrowdSec pulls its community list")
     args = parser.parse_args()
     state = json.loads(args.state.read_text()) if args.state.exists() else {"counted": {}, "totals": {}}
     alerts = attacks(cscli(args.cscli, ["alerts", "list", "-l", "0", "--since", SINCE]))
@@ -198,7 +226,16 @@ def main() -> None:
         for decision in alert.get("decisions") or []
         if decision.get("type") == "ban"
     )
-    text = numbers(alerts, blocked, dropped(args.iptables), refused(args.metrics), state, datetime.now(UTC))
+    community = (
+        sum(
+            len(alert.get("decisions") or [])
+            for alert in cscli(args.cscli, ["decisions", "list", "--origin", "CAPI", "-l", "0"])
+        )
+        if args.community_list
+        else None
+    )
+    packets = dropped(args.iptables, args.community_list)
+    text = numbers(alerts, blocked, community, packets, refused(args.metrics), state, datetime.now(UTC))
     write(args.state, json.dumps(state))
     write(args.output, text)
 

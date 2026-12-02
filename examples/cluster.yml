@@ -152,6 +152,10 @@ login_limits:                   # each user's login processes together (SSH sess
 crowdsec:                       # blocks addresses that attack SSH, on every machine (SSH log and detections only)
   enabled: false                # true: install CrowdSec; nothing is sent to CrowdSec's central service
   never_block: []               # networks never blocked, besides the cluster's machines: [192.0.2.0/24, 198.51.100.7]
+  community_list: false         # true: also block CrowdSec's community list of known attackers. Each machine
+                                # registers itself (a random machine name and password, no account or email) and
+                                # downloads the list; it sends nothing about attacks here (sharing, usage statistics
+                                # and the console's sharing are off). CrowdSec sees each machine's address.
 
 user_check:
   allowed_tunnels: []           # exceptions: [{user: bob, program: cloudflared, machines: [gpu4]}]

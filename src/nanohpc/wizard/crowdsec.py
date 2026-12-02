@@ -23,3 +23,10 @@ def crowdsec_fields(state: WizardState) -> Iterator[Widget]:
         "The machines in this file are never blocked; add your own networks (comma-separated) above.",
         classes="hint",
     )
+    yield field("community list", BoundSwitch(state, ["crowdsec", "community_list"], "crowdsec-community-list"))
+    yield Static(
+        "Also blocks CrowdSec's community list of known attackers. Each machine registers itself with CrowdSec (a "
+        "random machine name and password, no account or email) and downloads the list; it sends nothing about "
+        "attacks here.",
+        classes="hint",
+    )

@@ -21,3 +21,10 @@ crowdsec_lapi_port: 28411
 crowdsec_metrics_port: 28412
 # A documentation address (RFC 5737), never a real one, for the blocking test.
 crowdsec_test_address: 203.0.113.77
+# The online client's settings in /etc/crowdsec/config.yaml: as the package writes them, nanoHPC's "off" line, and
+# the community list without sharing (crowdsec.community_list): no signals about attacks here, no usage
+# statistics, no other lists.
+crowdsec_online_package: "    online_client: # Central API credentials (to push signals and receive bad IPs)\n      credentials_path: /etc/crowdsec/online_api_credentials.yaml\n"
+crowdsec_online_off: "    # online_client: off (nanoHPC: nothing is sent to or fetched from CrowdSec's central service)\n"
+crowdsec_online_community: "    # online_client: the community list without sharing (nanoHPC, crowdsec.community_list)\n    online_client:\n      sharing: false\n      pull:\n        community: true\n        blocklists: false\n      credentials_path: /etc/crowdsec/online_api_credentials.yaml\n    disable_usage_metrics_export: true\n"
+crowdsec_online_texts: ["{{ crowdsec_online_package }}", "{{ crowdsec_online_off }}", "{{ crowdsec_online_community }}"]

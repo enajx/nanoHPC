@@ -74,7 +74,10 @@ For each machine the administrator names (a hostname, an address, or a host from
   keep each machine's own zone.
 - `crowdsec` (optional, also in monitor mode): `enabled: true` blocks addresses that attack SSH on every machine,
   and `never_block` lists the administrator's networks that are never blocked (the machines never are). Ask for
-  the networks they log in from.
+  the networks they log in from. `community_list: true` also blocks CrowdSec's community list of known attackers:
+  each machine registers itself with CrowdSec (a random machine name and password, no account or email) and
+  downloads the list, so CrowdSec sees each machine's address; nothing about attacks here is sent. Ask before
+  turning it on.
 
 ## 7. Review and deploy
 
