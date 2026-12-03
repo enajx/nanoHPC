@@ -59,7 +59,7 @@ test('Machines table shows machine states, demo link speeds, and GPU availabilit
   await expect(table.locator('tbody tr th a')).toHaveText(['front', 'H100', 'H200', 'B200', 'Threadripper', 'DGX'])
   await expect(table.locator('tbody tr td:nth-child(2)')).toHaveText(['Front node', 'Compute', 'Compute', 'Compute', 'Compute', 'Compute'])
   await expect(table.getByRole('link', { name: 'front', exact: true })).toHaveCount(1)
-  await expect(table.locator('tbody tr').filter({ hasText: 'Threadripper' })).toContainText('Idle')
+  await expect(table.locator('tbody tr').filter({ hasText: 'Threadripper' })).toContainText('Active')
   await expect(table.locator('tbody tr td:nth-child(5)')).toHaveText(Array(6).fill('1 Gb/s'))
   await expect(table.getByRole('link', { name: 'B200', exact: true })).toHaveCount(1)
 })
