@@ -54,49 +54,49 @@ SLURM: dict[str, Any] = {
     },
 }
 UV: dict[str, Any] = {
-    "version": "0.12.21",
+    "version": "0.13.13",
     "sha256": {
-        "x86_64": "23f02075b652bb1df64178cfae41b5caf160822e720e2663568f3f5d63bc52c0",
-        "aarch64": "030b69227b40af8c1981b7301793dc66e71ed3c796ea8688209dd268bd91ec51",
+        "x86_64": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+        "aarch64": "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e",
     },
 }
 METRICS: dict[str, Any] = {
     "prometheus": {
-        "version": "3.15.0",
+        "version": "3.16.0",
         "sha256": {
-            "amd64": "2a542df32eac02ee17b9d844fb2aa1de00dafa5476579ba8a3ba862e9d572ea0",
-            "arm64": "f1f90ec08e849d494ca66c611470afc50192f0355f1a61c33f2cbde02d067823",
+            "amd64": "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34",
+            "arm64": "fd8571b8162f4020232d886f17340bcf92e1722985ae3b4c1d096157826c0fbe",
         },
     },
     "node_exporter": {
-        "version": "1.12.1",
+        "version": "1.13.1",
         "sha256": {
-            "amd64": "b51d8a76aa2a9156a55d501aca6276fae09e262259a5e4e831d2c2222f084e63",
-            "arm64": "ad35b605f9954b9f1ffddf5ba054bdc5a98d790b9eae5291e1eeb83f1ecbd0e7",
+            "amd64": "5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477",
+            "arm64": "96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48",
         },
     },
     "alertmanager": {
-        "version": "0.34.1",
+        "version": "0.35.1",
         "sha256": {
-            "amd64": "265b9d1e55ef0d5306a436018af6d2b686c2ce051f03d968f7464ecb1372a7e8",
-            "arm64": "d98d6cbaf52151c7e76e24355fec88b11cebcb9875d4cdd8b76ddce7a7e5535c",
+            "amd64": "626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069",
+            "arm64": "780c75de6941bcb31f2663679d190c9b62a714f5de5fb1e449213b4240e1279c",
         },
     },
     "grafana": {
-        "version": "13.2.3",
+        "version": "13.2.7",
         "sha256": {
-            "amd64": "6107ad27016296aac38e0d7ffa8753ab540b5541ad27e94790f771289d733235",
-            "arm64": "a2a41b960ba4c25e83140484e48813730d3c81891a128439a2a9d2df6eb3840e",
+            "amd64": "20dfd3784db1641990655354d31dd79cbca98ab07fb6f55c643c246978fdbf99",
+            "arm64": "91c55aa158482e6343c629de3a584fe49ccd15dadbf918a038b8746e6d4011ef",
         },
     },
 }
-CERTBOT: dict[str, Any] = {"version": "5.8.0"}
+CERTBOT: dict[str, Any] = {"version": "5.10.0"}
 # Node for `website.build: front` (Node's architecture names: x64, arm64).
 NODE: dict[str, Any] = {
-    "version": "24.21.0",
+    "version": "24.23.0",
     "sha256": {
-        "x64": "fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6",
-        "arm64": "6ad1325edbdb5649c379b75a237147a666c95d4f9ae8d340fef2d1575d289ad2",
+        "x64": "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369",
+        "arm64": "2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b",
     },
 }
 # Pebble, Let's Encrypt's test server, stands in for Let's Encrypt on a simulated cluster (its VMs have no

@@ -173,7 +173,7 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(metrics["gpus"]["gpu4"], {"count": 4, "type": "a6000", "fake": False})
         self.assertNotIn("cpu1", metrics["gpus"])
         self.assertEqual(set(metrics["prometheus"]["sha256"]), {"amd64", "arm64"})
-        self.assertEqual(metrics["grafana"]["version"], "13.2.3")
+        self.assertEqual(metrics["grafana"]["version"], "13.2.7")
         self.assertEqual(set(metrics["grafana"]["sha256"]), {"amd64", "arm64"})
 
     def test_website_variables_and_site_data(self) -> None:
@@ -187,7 +187,7 @@ class PrepareTest(unittest.TestCase):
         self.assertIsNone(website["forwarded_by"])
         self.assertEqual(website["build"], "package")
         self.assertIsNone(website["logo"])
-        self.assertEqual(website["certbot"]["version"], "5.8.0")
+        self.assertEqual(website["certbot"]["version"], "5.10.0")
         # A real cluster asks Let's Encrypt itself.
         self.assertIsNone(website["acme"])
         self.assertTrue(Path(website["package"]).joinpath("build-source.sha256").name)

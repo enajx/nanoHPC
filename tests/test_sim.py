@@ -1561,7 +1561,7 @@ class SimDeployTest(SimUsersBase):
             self.assertEqual(self.ssh("gpu2", f"sudo ls {staged}").stdout.split(), ["new"])
 
         with self.subTest("uv, cluster-health, stage-dataset, and cluster-submit"):
-            self.assertTrue(self.ssh("gpu2", "uv --version").stdout.startswith("uv 0.12.21 "))
+            self.assertTrue(self.ssh("gpu2", "uv --version").stdout.startswith("uv 0.13.13 "))
             for machine in machines:
                 health = self.ssh(machine, "sudo cluster-health")
                 self.assertEqual(health.returncode, 0, f"{machine}: {health.stdout}")
